@@ -353,13 +353,18 @@ export class PlaylistEditor extends LitElement {
     }
 
     const inTypingControl = this.isEventFromTypingControl(e);
-    if (e.key === "Escape" && this.editorClosable && this.tabId) {
-      if (!inTypingControl) {
-        if (this.contextTarget) {
-          e.preventDefault();
-          this.closeContextMenu();
-          return;
-        }
+    if (e.key === "Escape" && !inTypingControl) {
+      if (this.contextTarget) {
+        e.preventDefault();
+        this.closeContextMenu();
+        return;
+      }
+      if (!this.isBrowserViewAtDefault()) {
+        e.preventDefault();
+        this.resetBrowserView();
+        return;
+      }
+      if (this.editorClosable && this.tabId) {
         e.preventDefault();
         callerBuddy.state.closeTab(this.tabId);
         return;
@@ -918,8 +923,8 @@ export class PlaylistEditor extends LitElement {
                   <button
                     type="button"
                     class="view-reset-btn"
-                    title="Reset filters and sort order to defaults"
-                    aria-label="Reset filters and sort order to defaults"
+                    title="Reset filters and sort order to defaults (Esc)"
+                    aria-label="Reset filters and sort order to defaults (Esc)"
                     ?disabled=${this.isBrowserViewAtDefault()}
                     @click=${this.onResetBrowserView}
                   >
@@ -1301,7 +1306,6 @@ export class PlaylistEditor extends LitElement {
     this.contextTarget = null;
     if (position === "start") {
       void callerBuddy.insertSongAtStartOfPlaylist(song);
-      this.clearTextFilter();
     } else {
       void this.addToPlaylist(song);
     }
@@ -2090,7 +2094,8 @@ export class PlaylistEditor extends LitElement {
   /**
    * Filter/rank boxes: Enter in the text filter moves focus to the song list
    * (so + / P apply to the highlighted row). Enter is consumed in both boxes
-   * so it does not start playlist playback.
+   * so it does not start playlist playback. Escape resets filters and sort
+   * (same as the reset button) and moves focus to the song list.
    */
   private onFilterKeydown(e: KeyboardEvent) {
     if (e.key === "Enter") {
@@ -2103,11 +2108,10 @@ export class PlaylistEditor extends LitElement {
       return;
     }
     if (e.key === "Escape") {
-      const t = e.target as HTMLInputElement;
-      if (t.classList.contains("filter-input") && this.filterText) {
+      if (!this.isBrowserViewAtDefault()) {
         e.preventDefault();
         e.stopPropagation();
-        this.clearTextFilter();
+        this.resetBrowserView();
         queueMicrotask(() => this.focusSongTable());
       }
     }
@@ -2191,6 +2195,11 @@ export class PlaylistEditor extends LitElement {
 
   private onResetBrowserView(e: MouseEvent) {
     e.stopPropagation();
+    this.resetBrowserView();
+  }
+
+  /** Restore filter text, rank filter, and sort order to their defaults. */
+  private resetBrowserView() {
     const defaults = defaultPlaylistEditorView();
     this.filterText = defaults.filterText;
     this.rankFilterInput = defaults.rankFilterInput;
@@ -2203,7 +2212,6 @@ export class PlaylistEditor extends LitElement {
 
   private async addToPlaylist(song: Song) {
     await callerBuddy.addSongToPlaylist(song);
-    this.clearTextFilter();
   }
 
   /**

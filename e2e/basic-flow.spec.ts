@@ -466,7 +466,7 @@ test.describe("CallerBuddy basic flow", () => {
     await expect(playBtn).toBeEnabled();
   });
 
-  test("filter Enter focuses the song list; + adds and clears the filter", async ({
+  test("filter Enter focuses the song list; + keeps the filter; Esc resets it", async ({
     page,
   }) => {
     await goToEditor(page);
@@ -488,7 +488,11 @@ test.describe("CallerBuddy basic flow", () => {
     await page.keyboard.press("=");
     await expect(items).toHaveCount(1);
     await expect(items).toContainText("Steady Groove Patter");
+    await expect(filter).toHaveValue("Patter");
+
+    await page.keyboard.press("Escape");
     await expect(filter).toHaveValue("");
+    await expect(editor).toBeVisible();
   });
 
   test("plays a singing call with lyrics", async ({ page }) => {
