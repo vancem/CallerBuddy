@@ -507,7 +507,7 @@ your songs.  The **?** inside the button opens this section.
  * **ReadOnly** means another device is the writer, and the top bar turns
    yellow.  You can browse songs, build a playlist, and play songs, but
    CallerBuddy changes nothing in the **CallerBuddySongs** folder: songs you
-   play are not recorded as played, imports and edits are refused, and
+   songs are not recorded as played, imports and edits are refused, and
    setting changes last only until CallerBuddy restarts.  This device still
    remembers its own playlist and window sizes.
 
@@ -516,8 +516,9 @@ The dialog shows the current writer's name and when this device's copy of
 the song catalog was last changed.  Before you click **Become Writer**, make
 sure the old writer's changes have synced to this device (that time should
 match your last session there).  Any changes the old writer made after that
-time will be discarded once this device saves.  Give this device a name and
-click **Become Writer**.  The old writer becomes read-only the next time it
+time will be discarded once this device saves.  Give this device a name (it 
+can be anything unique, and should describe the device so you will recognise
+it) and click **Become Writer**.  The old writer becomes read-only the next time it
 starts or is brought to the front.
 
 Reset CallerBuddy forgets this device's name, so afterward it starts

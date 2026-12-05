@@ -2,7 +2,7 @@
   "name": "CallerBuddy",
   "short_name": "CallerBuddy",
   "description": "Square dance caller music and lyrics manager",
-  "version": "1.0.16 64e9dc8d-dirty",
+  "version": "1.0.17 48cd3080-dirty",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
