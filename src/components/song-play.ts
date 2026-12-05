@@ -19,6 +19,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { callerBuddy } from "../caller-buddy.js";
+import { ReadOnlyError } from "../services/file-system-service.js";
 import {
   isSingingCall,
   isPatter,
@@ -1091,8 +1092,9 @@ export class SongPlay extends LitElement {
   private async onSaveLyrics() {
     try {
       await this.persistLyricsFromEditor();
-    } catch {
-      this.alertMessage = "Could not save lyrics.";
+    } catch (err) {
+      this.alertMessage =
+        err instanceof ReadOnlyError ? err.message : "Could not save lyrics.";
     }
   }
 

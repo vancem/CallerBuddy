@@ -25,7 +25,6 @@ const IDB_NAME = "callerbuddy";
 const IDB_VERSION = 1;
 const IDB_STORE = "handles";
 const IDB_KEY = "root";
-const SETTINGS_JSON = "CallerBuddySettings.json";
 
 /** Per-step deadline for reset. File System calls are not cancellable. */
 const RESET_STEP_MS = 2000;
@@ -219,29 +218,6 @@ function deleteStoredRootKey(): Promise<void> {
   );
 }
 
-/**
- * Delete CallerBuddySettings.json only when permission is already granted.
- * Never calls requestPermission — that can sit on a hidden prompt or never return.
- */
-async function tryDeleteSettingsFile(
-  handle: FileSystemDirectoryHandle,
-): Promise<void> {
-  const perm = await handle.queryPermission({ mode: "readwrite" });
-  log.info(`resetCallerBuddyBrowserState: queryPermission returned "${perm}"`);
-  if (perm !== "granted") {
-    log.info(
-      "resetCallerBuddyBrowserState: permission not already granted; skipping settings file",
-    );
-    return;
-  }
-  if (await fileExists(handle, SETTINGS_JSON)) {
-    await deleteFile(handle, SETTINGS_JSON);
-    log.info("resetCallerBuddyBrowserState: deleted CallerBuddySettings.json");
-  } else {
-    log.info("resetCallerBuddyBrowserState: no CallerBuddySettings.json present");
-  }
-}
-
 async function clearServiceWorkers(stepMs: number): Promise<void> {
   if (!("serviceWorker" in navigator)) return;
   try {
@@ -348,45 +324,15 @@ function deleteCallerBuddyDatabase(stepMs: number): Promise<boolean> {
 }
 
 /**
- * Clear origin-scoped browser state and reload so the next session matches
- * first launch (welcome / pick folder). Song files are never deleted.
- *
- * Storage is cleared without waiting on the folder handle. Deleting
- * CallerBuddySettings.json is best-effort and only runs when permission is
- * already granted; a handle that never answers cannot block the reload.
+ * Clear this device's browser state (localStorage, IndexedDB, caches, service
+ * workers) and reload so the next session matches first launch (welcome / pick
+ * folder). Nothing in CallerBuddyRoot is touched: CallerBuddySettings.json is
+ * shared with other devices and holds the writer lock.
  * Returns "needs-manual" when IndexedDB itself cannot be deleted.
  */
-export async function resetCallerBuddyBrowserState(
-  rootHandle?: FileSystemDirectoryHandle | null,
-): Promise<ResetBrowserStateResult> {
+export async function resetCallerBuddyBrowserState(): Promise<ResetBrowserStateResult> {
   log.info("resetCallerBuddyBrowserState: starting…");
   const stepMs = RESET_STEP_MS;
-
-  let handle = rootHandle ?? null;
-  if (!handle) {
-    try {
-      handle = await withTimeout(loadRootHandle(), stepMs, "loadRootHandle");
-    } catch (err) {
-      log.warn("resetCallerBuddyBrowserState: could not load stored handle:", err);
-      handle = null;
-    }
-  }
-
-  const settingsAttempt = handle
-    ? withTimeout(
-        tryDeleteSettingsFile(handle),
-        stepMs,
-        "delete CallerBuddySettings.json",
-      ).catch((err) => {
-        log.warn(
-          "resetCallerBuddyBrowserState: could not delete CallerBuddySettings.json:",
-          err,
-        );
-      })
-    : Promise.resolve();
-  if (!handle) {
-    log.info("resetCallerBuddyBrowserState: no root handle; skipping settings file");
-  }
 
   log.info("resetCallerBuddyBrowserState: clearing origin storage…");
   await clearServiceWorkers(stepMs);
@@ -404,15 +350,6 @@ export async function resetCallerBuddyBrowserState(
       "resetCallerBuddyBrowserState: IndexedDB still present; manual clear required",
     );
     return "needs-manual";
-  }
-
-  try {
-    await settingsAttempt;
-  } catch (err) {
-    log.warn(
-      "resetCallerBuddyBrowserState: settings delete failed after storage clear:",
-      err,
-    );
   }
 
   log.info("resetCallerBuddyBrowserState: reloading…");
@@ -492,11 +429,48 @@ export async function readBinaryFile(
   return file.arrayBuffer();
 }
 
+// ---------------------------------------------------------------------------
+// Write guard: a read-only device never writes into CallerBuddyRoot
+// ---------------------------------------------------------------------------
+
+/** Thrown by every write helper while this device is read-only. */
+export class ReadOnlyError extends Error {
+  constructor() {
+    super(
+      "This device is read-only. Use the ReadOnly button to become the writer before changing files.",
+    );
+    this.name = "ReadOnlyError";
+  }
+}
+
+let writesAllowed = true;
+
+export function setWritesAllowed(allowed: boolean): void {
+  writesAllowed = allowed;
+}
+
+export function assertWritesAllowed(): void {
+  if (!writesAllowed) throw new ReadOnlyError();
+}
+
 /**
  * Write a text file to the directory, creating it if necessary.
  * Requires readwrite permission on the handle.
  */
 export async function writeTextFile(
+  dirHandle: FileSystemDirectoryHandle,
+  filename: string,
+  contents: string,
+): Promise<void> {
+  assertWritesAllowed();
+  await writeTextFileIgnoringReadOnly(dirHandle, filename, contents);
+}
+
+/**
+ * {@link writeTextFile} without the read-only check. Only for claiming or
+ * renaming the writer in CallerBuddySettings.json.
+ */
+export async function writeTextFileIgnoringReadOnly(
   dirHandle: FileSystemDirectoryHandle,
   filename: string,
   contents: string,
@@ -523,6 +497,7 @@ export async function appendTextFile(
   filename: string,
   contents: string,
 ): Promise<void> {
+  assertWritesAllowed();
   assert(typeof contents === "string", "appendTextFile: contents must be string");
   log.debug(`appendTextFile: appending "${filename}" (${contents.length} chars)…`);
   const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
@@ -543,6 +518,7 @@ export async function writeBinaryFile(
   filename: string,
   contents: BufferSource,
 ): Promise<void> {
+  assertWritesAllowed();
   log.debug(
     `writeBinaryFile: writing "${filename}" (${contents.byteLength} bytes)…`,
   );
@@ -593,6 +569,7 @@ export async function deleteFile(
   dirHandle: FileSystemDirectoryHandle,
   filename: string,
 ): Promise<void> {
+  assertWritesAllowed();
   log.debug(`deleteFile: removing "${filename}" from "${dirHandle.name}"…`);
   await dirHandle.removeEntry(filename);
   log.debug(`deleteFile: "${filename}" removed`);
@@ -608,6 +585,7 @@ export async function renameFile(
   newName: string,
 ): Promise<void> {
   if (oldName === newName) return;
+  assertWritesAllowed();
   log.debug(`renameFile: "${oldName}" → "${newName}" in "${dirHandle.name}"…`);
   const fileHandle = await dirHandle.getFileHandle(oldName);
   const movable = fileHandle as FileSystemFileHandle & {
@@ -652,6 +630,7 @@ export async function moveFile(
   newName: string,
 ): Promise<void> {
   if ((await isSameDirectory(sourceDir, destDir)) && oldName === newName) return;
+  assertWritesAllowed();
   log.debug(
     `moveFile: "${sourceDir.name}/${oldName}" → "${destDir.name}/${newName}"…`,
   );

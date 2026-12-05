@@ -52,7 +52,9 @@ operations on CallerBuddy as a whole.   Resetting CallerBuddy,
 [Adding Songs](#adding-songs-to-callerbuddy), 
 [Song History](#song-history), 
 and Help are in this menu, among other things.  Generally speaking, you will use this
-menu rarely.  
+menu rarely.  Just left of the ☰ is a **ReadWrite** or **ReadOnly** button that
+shows whether this device can change your songs (see
+[Read-write and read-only devices](#read-write-and-read-only-devices)).
 
 ## Song History
 
@@ -480,22 +482,46 @@ connecting to an existing **CallerBuddySongs** folder for just this purpose.
 Thus you can get at all your songs from any computer that can get at
 your cloud storage.  This includes the songs and lyrics of course but
 it also includes all the options you set (volume, pitch, tempo), as well
-as song rank and usage statistics.  It will also remember your preferences
-(like how long your break timer is), and what your current playlist is.  
+as song rank and usage statistics, and preferences like how long your
+break timer is.  Each device remembers its own playlist and window sizes.
 
-### Run only one CallerBuddy at a time
+### Only one device changes your songs
 
-This is all great, but it is important to realize that CallerBuddy is
-really not expecting two versions of the program to be running simultaneously.
-CallerBuddy won't let files be corrupted, but if two programs are running
-and modifying the same things (like the settings, or playlist) it is 
-possible that one copy will overwrite what the other copy changed 
-in surprising ways (typically it will look like you lost changes).  The 
-simple advice is to avoid letting more than one copy of CallerBuddy run at once.  If 
-you leave one copy running at home and then start another at a performance, 
-that is OK, but when you get back home you should probably restart it so
-it does not try to write anything that would clobber changes you made at
-your performance (like what songs were played).   
+Cloud drives do not merge changes.  If two devices both change
+**CallerBuddySongs.json**, the copy that syncs last wins, and the other
+device's changes (such as which songs were played at a dance) are lost.
+To prevent this, only one device, the **writer**, saves changes to the
+**CallerBuddySongs** folder.  Every other device is **read-only**.  See
+[Read-write and read-only devices](#read-write-and-read-only-devices).
+
+### Read-write and read-only devices
+
+The button just left of the ☰ menu shows whether this device can change
+your songs.
+
+ * **ReadWrite** means this device is the writer.  Everything works
+   normally.  The first device to open a **CallerBuddySongs** folder becomes
+   the writer automatically and is named **Primary**.  Click the button to
+   give it a better name (for example "Laptop").
+ * **ReadOnly** means another device is the writer, and the top bar turns
+   yellow.  You can browse songs, build a playlist, and play songs, but
+   CallerBuddy changes nothing in the **CallerBuddySongs** folder: songs you
+   play are not recorded as played, imports and edits are refused, and
+   setting changes last only until CallerBuddy restarts.  This device still
+   remembers its own playlist and window sizes.
+
+To move the writer to another device, click **ReadOnly** on that device.
+The dialog shows the current writer's name and when this device's copy of
+the song catalog was last changed.  Before you click **Become Writer**, make
+sure the old writer's changes have synced to this device (that time should
+match your last session there).  Any changes the old writer made after that
+time will be discarded once this device saves.  Give this device a name and
+click **Become Writer**.  The old writer becomes read-only the next time it
+starts or is brought to the front.
+
+Reset CallerBuddy forgets this device's name, so afterward it starts
+read-only (unless no writer is recorded).  Use **Become Writer** with the
+same name to take it back.
 
 ### Cloud Storage and the Android Phone (Google Drive)
 
@@ -610,15 +636,15 @@ but is available from any machine.  You always get the up to date copy (logicall
 there is only one), and you get backup for free (because local copies exist on
 all your machines (as well as the cloud)).   
 
-Offline files do have a problem if two different machines are offline and each
-modify the same files while offline.   There is no perfect solution here.
-The software will bring up a user interface and ask you to choose a winner
-(some edits will be destroyed).   This is unlikely, but you can make it 
-**impossible** by ensuring that you don't leave CallerBuddy running on 
-different computers.   That way it is very easy to make sure that only one
-copy of CallerBuddy is ever running at any one time, and if this is true
-the files in **CallerBuddySongs** will never run into the situation that 
-creates a conflict.   This is the recommended workflow.  
+Offline files do have a problem if two different machines each modify the
+same file.   The cloud drive keeps whichever copy syncs last, and the other
+machine's edits are lost.  This can happen even hours later, because a
+machine that was offline (or whose sync is behind) can upload an old copy.
+CallerBuddy avoids this by letting only one device, the writer, change the
+files in **CallerBuddySongs** (see
+[Read-write and read-only devices](#read-write-and-read-only-devices)).
+Use the writer for dances and for editing songs.  Other devices can still
+play songs, but they will not record what was played.
 
 ## Adding Songs to CallerBuddy
 
@@ -840,7 +866,7 @@ song is a *.MP3 file and if the song has lyrics (it is a singing call)
 it also has a [Markdown](https://commonmark.org/help/) file with the MP3 suffix
 replaced with MD.  This is most of the data CallerBuddy needs.
 
-However CallerBuddy also has to store four more pieces of information
+However CallerBuddy also has to store a few more pieces of information
  1. **Browser Context** - CallerBuddy saves the handle 
     for the **CallerBuddySongs** folder
     in a database that the browser maintains.  This is how CallerBuddy
@@ -866,23 +892,27 @@ However CallerBuddy also has to store four more pieces of information
     Logically **CallerBuddySongs.json** is a list of songs where each song is
     a list of key-value pairs holding information. 
     This data is **not** touched when CallerBuddy resets.   Because
-    this data is precious, every few days, CallerBuddy makes a copy
+    this data is precious, every few days (when the existing copy is more
+    than three days old), the writer device makes a copy
     of it called **CallerBuddySongs.json.bak**.  CallerBuddy does nothing
     with this file except create it.  The idea is that if something went
     wrong and CallerBuddy corrupted this json file, you could copy the 
     backup file onto **CallerBuddySongs.json**, and only lose a few days
     of modifications to your songs (rather than all the settings you laboriously
     generated over weeks or months).
- 3. **App Data** - CallerBuddy also needs a place to store things 
-    that are not per-song but global to the whole CallerBuddy app.
-    This includes things like user preferences (e.g. length of
-    timers), the current playlist, and which songs in the playlist
-    have been played so far.   This data is stored in another
+ 3. **App Data** - Preferences shared by all your devices (the length of
+    the break and patter timers) and the name of the writer device (see
+    [Read-write and read-only devices](#read-write-and-read-only-devices))
+    are stored in another
     [JSON](https://simple.wikipedia.org/wiki/JSON) file called 
-    **CallerBuddySettings.json**.  Note that this file **is deleted** when 
-    CallerBuddy is reset, because generally this data is the kind of thing
-    that the user is expecting to reset, and is pretty easy to replace.
- 4. **Play History** - Each time a song counts as played, CallerBuddy adds a
+    **CallerBuddySettings.json**.  This file is **not** deleted when
+    CallerBuddy resets.
+ 4. **Device Data** - Things that belong to one device are kept in the
+    browser on that device, not in the **CallerBuddySongs** folder: the
+    current playlist and which of its songs have been played, window and
+    panel sizes, lyrics font sizes, the playlist editor's filter and sort,
+    and this device's name.  Reset CallerBuddy clears them.
+ 5. **Play History** - Each time a song counts as played on the writer, CallerBuddy adds a
     line to **CallerBuddyHistory.csv** in the CallerBuddySongs folder.  The
     line is the music file's path and the date-time it was played.  See
     [Song History](#song-history).  This file is **not** deleted when
@@ -901,8 +931,9 @@ However CallerBuddy also has to store four more pieces of information
 
 If CallerBuddy is acting badly (no songs show up, menu items stay grayed
 out, or it just sits there), the first thing to try is **Reset CallerBuddy**
-on the ☰ menu.  That clears CallerBuddy's saved settings and the remembered
-folder connection, then starts over.  Your songs are not deleted.
+on the ☰ menu.  That clears this device's saved state (playlist, window
+sizes, device name) and the remembered folder connection, then starts over.
+Nothing in your **CallerBuddySongs** folder is changed.
 
 Sometimes that reset cannot finish.  The usual cause is a saved folder
 connection that the browser never answers (the folder was moved, or a cloud

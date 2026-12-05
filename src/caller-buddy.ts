@@ -19,19 +19,39 @@ import {
   readTextFile,
   readBinaryFile,
   writeTextFile,
+  writeTextFileIgnoringReadOnly,
+  writeBinaryFile,
   deleteFile,
   fileExists,
+  getFileLastModified,
   listDirectory,
   isSameDirectory,
   moveFile,
   listDirectoriesRecursive,
   withTimeout,
+  setWritesAllowed,
+  assertWritesAllowed,
+  ReadOnlyError,
   ACTIVATE_IO_MS,
   HANDLE_PROBE_MS,
   SAVED_FOLDER_NOTICE,
   type FolderRef,
 } from "./services/file-system-service.js";
-import { loadSongsJson, saveSongsJson, loadAndMergeSongs, scanDirectory, isSongsJsonBackupDue, maybeRefreshSongsJsonBackup } from "./services/song-library.js";
+import {
+  loadSongsJson,
+  saveSongsJson,
+  loadAndMergeSongs,
+  scanDirectory,
+  isSongsJsonBackupDue,
+  maybeRefreshSongsJsonBackup,
+  songsJsonBackupTime,
+} from "./services/song-library.js";
+import {
+  getDeviceName,
+  loadDeviceSettings,
+  saveDeviceSettings,
+  setDeviceName,
+} from "./services/device-state.js";
 import {
   installDemoSongs,
   isDirectoryEmpty,
@@ -41,7 +61,15 @@ import {
   type AudioEngine,
 } from "./services/audio-engine.js";
 import { detectBPM } from "./services/bpm-detector.js";
-import { defaultSettings, normalizeSettings, type Settings } from "./models/settings.js";
+import {
+  decideWriter,
+  normalizeSettings,
+  pickSettings,
+  splitSettingsPatch,
+  SHARED_SETTING_KEYS,
+  type Settings,
+  type SettingsFileStatus,
+} from "./models/settings.js";
 import {
   applyLyricsFontScaleFromSettings,
   mergeLegacyLyricsScaleFromDisk,
@@ -329,6 +357,8 @@ export class CallerBuddy {
   }
 
   private async activateRoot(handle: FileSystemDirectoryHandle): Promise<void> {
+    // No writes into the folder until loadSettings decides who the writer is.
+    setWritesAllowed(false);
     this.state.setFolderOpenNotice("");
     this.state.setRoot(handle);
     await this.state.updateEditorTabsClosable();
@@ -378,95 +408,187 @@ export class CallerBuddy {
     log.info("activateRoot: playlist restored");
   }
 
-  /** Read and normalize CallerBuddySettings.json, or null if missing/unreadable. */
-  private async readSettingsFromDisk(): Promise<Settings | null> {
+  /** Read CallerBuddySettings.json, distinguishing a missing file from an unreadable one. */
+  private async readSettingsFile(): Promise<
+    { status: "missing" | "unreadable"; raw: null } | { status: "ok"; raw: Record<string, unknown> }
+  > {
     const handle = this.state.rootHandle;
-    if (!handle) return null;
+    if (!handle) return { status: "unreadable", raw: null };
     try {
-      const exists = await fileExists(handle, SETTINGS_JSON);
-      if (!exists) return null;
-      const text = await readTextFile(handle, SETTINGS_JSON);
-      const raw = JSON.parse(text) as Record<string, unknown>;
-      return mergeLegacyLyricsScaleFromDisk(normalizeSettings(raw), raw);
+      if (!(await fileExists(handle, SETTINGS_JSON))) return { status: "missing", raw: null };
+      const parsed = JSON.parse(await readTextFile(handle, SETTINGS_JSON)) as unknown;
+      if (typeof parsed !== "object" || parsed === null) {
+        throw new Error("CallerBuddySettings.json is not a JSON object");
+      }
+      return { status: "ok", raw: parsed as Record<string, unknown> };
     } catch (err) {
       log.warn("Could not read CallerBuddySettings.json:", err);
-      return null;
-    }
-  }
-
-  private async loadSettings(): Promise<void> {
-    try {
-      const fromDisk = await this.readSettingsFromDisk();
-      if (fromDisk) {
-        this.state.setSettings(fromDisk);
-        applyLyricsFontScaleFromSettings();
-        persistLyricsScaleMirror();
-        log.info("Settings loaded from CallerBuddySettings.json");
-      } else {
-        this.state.setSettings(defaultSettings());
-        applyLyricsFontScaleFromSettings();
-        persistLyricsScaleMirror();
-      }
-    } catch (err) {
-      log.warn("Could not load CallerBuddySettings.json:", err);
-      this.state.setSettings(defaultSettings());
-      applyLyricsFontScaleFromSettings();
-      persistLyricsScaleMirror();
+      return { status: "unreadable", raw: null };
     }
   }
 
   /**
-   * Re-read settings from disk, apply `patch` on top, write, and update memory.
-   * Preserves concurrent field updates from another device (last-write-wins per patch).
+   * Shared fields from the settings file, overlaid with this device's stored fields.
+   * The first time a device runs this build it has no stored fields; seed them
+   * from the file (older builds kept playlist and panel sizes there).
+   */
+  private settingsFromFileAndDevice(fileRaw: Record<string, unknown> | null): Settings {
+    let device = loadDeviceSettings();
+    if (!device) {
+      saveDeviceSettings(normalizeSettings(fileRaw ?? {}));
+      device = loadDeviceSettings() ?? {};
+    }
+    const raw = { ...(fileRaw ?? {}), ...device };
+    return mergeLegacyLyricsScaleFromDisk(normalizeSettings(raw), raw);
+  }
+
+  private async loadSettings(): Promise<void> {
+    const file = await this.readSettingsFile();
+    this.state.setSettings(this.settingsFromFileAndDevice(file.raw));
+    applyLyricsFontScaleFromSettings();
+    persistLyricsScaleMirror();
+    log.info(`Settings loaded (CallerBuddySettings.json: ${file.status})`);
+    await this.applyWriterDecision(file.status);
+  }
+
+  /** Set read-only / read-write for both the UI and the file-write guard. */
+  private setWriterStatus(isWriter: boolean): void {
+    setWritesAllowed(isWriter);
+    this.state.setIsWriter(isWriter);
+  }
+
+  private async applyWriterDecision(status: SettingsFileStatus): Promise<void> {
+    const decision = decideWriter(status, this.state.settings.writer, getDeviceName());
+    if (decision.claimAs) {
+      try {
+        await this.writeWriterName(decision.claimAs);
+        log.info(`writer: claimed as "${decision.claimAs}" (no writer was set)`);
+      } catch (err) {
+        log.warn("writer: could not claim the write lock; staying read-only:", err);
+        this.setWriterStatus(false);
+      }
+      return;
+    }
+    this.setWriterStatus(decision.isWriter);
+    log.info(
+      `writer: ${decision.isWriter ? "this device" : `"${this.state.settings.writer}"`} ` +
+        `(device name "${getDeviceName()}", settings ${status})`,
+    );
+  }
+
+  /**
+   * Shared fields to keep when rewriting the settings file: the file's values
+   * when it exists (so a newer writer name is never overwritten), else memory.
+   */
+  private sharedSettingsOnDisk(fileRaw: Record<string, unknown> | null) {
+    return pickSettings(
+      fileRaw ? normalizeSettings(fileRaw) : this.state.settings,
+      SHARED_SETTING_KEYS,
+    );
+  }
+
+  /**
+   * Make this device the writer under `name` (Become Writer, rename, or first claim).
+   * Re-reads the file so other shared fields are kept, then writes it even
+   * though this device may currently be read-only.
+   */
+  private async writeWriterName(name: string): Promise<void> {
+    const handle = this.state.rootHandle;
+    const trimmed = name.trim();
+    if (!handle) throw new Error("No CallerBuddySongs folder is open.");
+    if (!trimmed) throw new Error("A device name is required.");
+    const file = await this.readSettingsFile();
+    if (file.status === "unreadable") {
+      throw new Error("CallerBuddySettings.json could not be read on this device.");
+    }
+    const shared = { ...this.sharedSettingsOnDisk(file.raw), writer: trimmed };
+    await writeTextFileIgnoringReadOnly(
+      handle,
+      SETTINGS_JSON,
+      JSON.stringify(shared, null, 2),
+    );
+    setDeviceName(trimmed);
+    this.state.setSettings({ ...this.state.settings, ...shared });
+    this.setWriterStatus(true);
+  }
+
+  /** This device's stored name ("" when it has never been named). */
+  get deviceName(): string {
+    return getDeviceName();
+  }
+
+  /**
+   * Become Writer (from a read-only device) or rename this writer device.
+   * Throws with a user-readable message on failure.
+   */
+  async becomeWriter(name: string): Promise<void> {
+    const wasWriter = this.state.isWriter;
+    await this.writeWriterName(name);
+    log.info(`writer: this device is now the writer as "${name.trim()}"`);
+    if (!wasWriter) this.scheduleSongsJsonBackup();
+  }
+
+  /** lastModified of the root CallerBuddySongs.json as this device sees it, or null. */
+  async catalogLastModified(): Promise<number | null> {
+    const handle = this.state.rootHandle;
+    if (!handle) return null;
+    return getFileLastModified(handle, "CallerBuddySongs.json");
+  }
+
+  /**
+   * Apply `patch` in memory and persist it. Device fields go to this device's
+   * localStorage. Shared fields are written to CallerBuddySettings.json only on
+   * the writer (re-read first so other shared fields are kept); on a read-only
+   * device they last for this session.
    */
   async persistSettingsPatch(patch: Partial<Settings>): Promise<void> {
+    const { shared, device } = splitSettingsPatch(patch);
+    this.state.setSettings({ ...this.state.settings, ...patch });
+    saveDeviceSettings(device);
+    applyLyricsFontScaleFromSettings();
+    persistLyricsScaleMirror();
+
     const handle = this.state.rootHandle;
-    if (!handle) return;
+    if (!handle || Object.keys(shared).length === 0 || !this.state.isWriter) return;
     try {
-      const disk = (await this.readSettingsFromDisk()) ?? defaultSettings();
-      const next: Settings = { ...disk, ...patch };
+      const file = await this.readSettingsFile();
+      if (file.status === "unreadable") return;
+      const next = { ...this.sharedSettingsOnDisk(file.raw), ...shared };
       await writeTextFile(handle, SETTINGS_JSON, JSON.stringify(next, null, 2));
-      this.state.setSettings(next);
-      applyLyricsFontScaleFromSettings();
-      persistLyricsScaleMirror();
       log.info("Settings saved to CallerBuddySettings.json");
     } catch (err) {
       log.warn("Could not save CallerBuddySettings.json:", err);
     }
   }
 
-  /** Update a single setting and persist to CallerBuddySettings.json. */
+  /** Update a single setting and persist it (see {@link persistSettingsPatch}). */
   async updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
     await this.persistSettingsPatch({ [key]: value } as Partial<Settings>);
   }
 
   /**
-   * Fire-and-forget CallerBuddySongs.json.bak refresh using settings lastBackupTime
-   * (not file mtime). Skips immediately when within 72h — no file APIs on the skip path.
+   * Fire-and-forget CallerBuddySongs.json.bak refresh on the writer, when the
+   * .bak file is missing or older than 72h. Off the startup path because Drive
+   * file I/O can hang.
    */
   private scheduleSongsJsonBackup(): void {
     const handle = this.state.rootHandle;
-    if (!handle) return;
-    const lastBackupTime = this.state.settings.lastBackupTime;
-    const nowMs = Date.now();
-    if (!isSongsJsonBackupDue(lastBackupTime, nowMs)) {
-      log.info(
-        `CallerBuddySongs.json.bak: skip (age ${Math.round((nowMs - lastBackupTime) / 3_600_000)}h)`,
-      );
-      return;
-    }
-    log.info(
-      `CallerBuddySongs.json.bak: scheduling (lastBackupTime=${lastBackupTime || "never"})`,
-    );
-    void this.runSongsJsonBackup(handle, lastBackupTime, nowMs);
+    if (!handle || !this.state.isWriter) return;
+    void this.runSongsJsonBackup(handle, Date.now());
   }
 
   private async runSongsJsonBackup(
     handle: FileSystemDirectoryHandle,
-    lastBackupTime: number,
     nowMs: number,
   ): Promise<void> {
     try {
+      const lastBackupTime = await songsJsonBackupTime(handle);
+      if (!isSongsJsonBackupDue(lastBackupTime, nowMs)) {
+        log.info(
+          `CallerBuddySongs.json.bak: skip (age ${Math.round((nowMs - lastBackupTime) / 3_600_000)}h)`,
+        );
+        return;
+      }
       const exists = await fileExists(handle, "CallerBuddySongs.json");
       if (!exists) {
         log.info("CallerBuddySongs.json.bak: skip (no CallerBuddySongs.json)");
@@ -474,15 +596,7 @@ export class CallerBuddy {
       }
       const text = await readTextFile(handle, "CallerBuddySongs.json");
       JSON.parse(text);
-      const wrote = await maybeRefreshSongsJsonBackup(
-        handle,
-        text,
-        lastBackupTime,
-        nowMs,
-      );
-      if (wrote) {
-        await this.persistSettingsPatch({ lastBackupTime: nowMs });
-      }
+      await maybeRefreshSongsJsonBackup(handle, text, lastBackupTime, nowMs);
     } catch (err) {
       log.warn("CallerBuddySongs.json.bak: failed:", err);
     }
@@ -512,33 +626,28 @@ export class CallerBuddy {
   }
 
   /**
-   * Re-read settings (and notify editors to soft-reload songs) after the window
-   * is focused again — typically when Google Drive / OneDrive has synced.
+   * Re-read the shared settings (timer defaults, writer) and notify editors to
+   * soft-reload songs after the window is focused again — typically when
+   * Google Drive / OneDrive has synced. A writer that sees another device's
+   * name in `writer` becomes read-only here. Device state is not re-read.
    */
   async refreshPersistedStateFromDisk(): Promise<void> {
     const handle = this.state.rootHandle;
     if (!handle) return;
-    // Local playlist edits still pending — don't clobber with disk.
-    if (this.playlistSaveTimer) return;
     if (this.diskRefreshInFlight) return;
     this.diskRefreshInFlight = true;
     try {
-      const disk = await this.readSettingsFromDisk();
-      if (disk) {
+      const file = await this.readSettingsFile();
+      if (file.status === "ok") {
+        const shared = pickSettings(normalizeSettings(file.raw), SHARED_SETTING_KEYS);
         const prev = this.state.settings;
-        if (JSON.stringify(prev) !== JSON.stringify(disk)) {
-          const pathsChanged =
-            JSON.stringify(prev.playlistPaths) !== JSON.stringify(disk.playlistPaths) ||
-            JSON.stringify(prev.playlistPlayedPaths) !==
-              JSON.stringify(disk.playlistPlayedPaths);
-          this.state.setSettings(disk);
-          applyLyricsFontScaleFromSettings();
-          persistLyricsScaleMirror();
-          log.info("Settings reloaded from disk after focus/visibility");
-          if (pathsChanged) {
-            await this.restorePlaylist(handle);
-          }
+        if (SHARED_SETTING_KEYS.some((k) => prev[k] !== shared[k])) {
+          this.state.setSettings({ ...prev, ...shared });
+          log.info("Shared settings reloaded from disk after focus/visibility");
         }
+        const { isWriter } = decideWriter("ok", shared.writer ?? "", getDeviceName());
+        // An empty writer here is a transient state; only an explicit claim at load writes it.
+        if (shared.writer) this.setWriterStatus(isWriter);
       }
       this.state.emit(StateEvents.DISK_REFRESHED);
     } finally {
@@ -556,7 +665,7 @@ export class CallerBuddy {
 
   /**
    * Subscribe to PLAYLIST_CHANGED so every add/remove/reorder/clear
-   * persists the current playlist paths into CallerBuddySettings.json.
+   * persists the current playlist paths into this device's state.
    */
   private listenForPlaylistChanges(): void {
     if (this.playlistListenerAttached) return;
@@ -640,7 +749,7 @@ export class CallerBuddy {
 
   /**
    * After a folder scan, sync playlist entries in that folder to scan filenames
-   * (matched by exact musicFile or label) and persist paths to CallerBuddySettings.json.
+   * (matched by exact musicFile or label) and persist the playlist paths.
    */
   async syncPlaylistFilenamesFromFolder(
     dirHandle: FileSystemDirectoryHandle,
@@ -678,7 +787,7 @@ export class CallerBuddy {
   }
 
   /**
-   * Rebuild the in-memory playlist from the paths stored in CallerBuddySettings.json.
+   * Rebuild the in-memory playlist from the paths stored in this device's state.
    * Each path is relative to CallerBuddyRoot (e.g. "Christmas/Song.MP3" or
    * just "Song.MP3" for root-level songs). Loads CallerBuddySongs.json (or scans) from
    * each referenced subfolder to get full metadata.
@@ -794,7 +903,11 @@ export class CallerBuddy {
       await saveSongsJson(handle, folderSongs);
       this.state.emit(StateEvents.SONG_UPDATED);
     } catch (err) {
-      log.warn("Could not persist song update:", err);
+      if (err instanceof ReadOnlyError) {
+        log.info(`updateSong: read-only device; "${song.musicFile}" change not saved`);
+      } else {
+        log.warn("Could not persist song update:", err);
+      }
     }
   }
 
@@ -1329,7 +1442,7 @@ export class CallerBuddy {
       if (qualifies) {
         const nowMs = Date.now();
         this.state.setLastSongEndedMs(nowMs);
-        if (!this.practiceMode) {
+        if (!this.practiceMode && this.state.isWriter) {
           await this.recordQualifyingPlayHistory(song, persistDirHandle, nowMs);
           if (shouldRefreshPlayStats(song.lastUsed, nowMs)) {
             const deltaDays = daysSinceLastUsedMs(song.lastUsed, nowMs);
@@ -1379,6 +1492,7 @@ export class CallerBuddy {
     | { ok: true; name: string }
     | { ok: false; reason: "empty" | "conflict" }
   > {
+    assertWritesAllowed();
     const granted = await ensurePermission(parent);
     if (!granted) {
       throw new Error("Write permission is required to create a folder.");
@@ -1535,16 +1649,14 @@ export class CallerBuddy {
       log.error("importSong: no target directory");
       return false;
     }
+    assertWritesAllowed();
     log.info(`importSong: writing into "${dirHandle.name}"`);
 
     // Read and write the MP3
     if (proposal.selectedMp3) {
       log.info(`importSong: reading MP3 "${proposal.selectedMp3}"…`);
       const mp3Data = await source.readBinary(proposal.selectedMp3);
-      const mp3Handle = await dirHandle.getFileHandle(proposal.destMp3Name, { create: true });
-      const writable = await mp3Handle.createWritable();
-      await writable.write(mp3Data);
-      await writable.close();
+      await writeBinaryFile(dirHandle, proposal.destMp3Name, mp3Data);
       log.info(`importSong: wrote "${proposal.destMp3Name}" (${mp3Data.byteLength} bytes)`);
     }
 

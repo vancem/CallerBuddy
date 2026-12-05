@@ -24,6 +24,8 @@ import {
   readTextFile,
   writeTextFile,
   fileExists,
+  getFileLastModified,
+  ReadOnlyError,
 } from "./file-system-service.js";
 import { log, assert } from "./logger.js";
 
@@ -134,7 +136,18 @@ export async function loadSongsJson(
   return songs;
 }
 
-/** True when a bak refresh is due based on settings lastBackupTime (0 = never). */
+/**
+ * When CallerBuddySongs.json.bak was last written (its lastModified), or 0 when
+ * it does not exist. On a cloud drive this can be when this device downloaded
+ * it, which can only delay the next backup.
+ */
+export async function songsJsonBackupTime(
+  dirHandle: FileSystemDirectoryHandle,
+): Promise<number> {
+  return (await getFileLastModified(dirHandle, SONGS_JSON_BAK)) ?? 0;
+}
+
+/** True when a bak refresh is due, given the .bak time (0 = never). */
 export function isSongsJsonBackupDue(
   lastBackupTime: number,
   nowMs: number = Date.now(),
@@ -144,9 +157,8 @@ export function isSongsJsonBackupDue(
 
 /**
  * Copy a known-good CallerBuddySongs.json into CallerBuddySongs.json.bak when
- * {@link lastBackupTime} is unset or older than {@link SONGS_BAK_MAX_AGE_MS}.
- * Uses settings time only — not file lastModified (flaky on cloud drives).
- * Returns true when a bak write was performed.
+ * {@link lastBackupTime} (from {@link songsJsonBackupTime}) is unset or older
+ * than {@link SONGS_BAK_MAX_AGE_MS}. Returns true when a bak write was performed.
  */
 export async function maybeRefreshSongsJsonBackup(
   dirHandle: FileSystemDirectoryHandle,
@@ -357,7 +369,11 @@ export async function loadAndMergeSongs(
       await saveSongsJson(dirHandle, finalSongs);
       log.info("loadAndMergeSongs: CallerBuddySongs.json saved");
     } catch (err) {
-      log.warn("loadAndMergeSongs: could not save CallerBuddySongs.json:", err);
+      if (err instanceof ReadOnlyError) {
+        log.info("loadAndMergeSongs: read-only device; scan results not saved");
+      } else {
+        log.warn("loadAndMergeSongs: could not save CallerBuddySongs.json:", err);
+      }
     }
   }
   return finalSongs;

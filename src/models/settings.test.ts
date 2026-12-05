@@ -9,7 +9,81 @@ import {
   DEFAULT_PLAYLIST_PANEL_WIDTH,
   normalizePlaylistEditorView,
   normalizeSettings,
+  decideWriter,
+  splitSettingsPatch,
+  SHARED_SETTING_KEYS,
+  DEVICE_SETTING_KEYS,
+  DEFAULT_WRITER_NAME,
+  type Settings,
 } from "./settings.js";
+
+describe("shared vs device setting keys", () => {
+  it("cover every Settings field exactly once", () => {
+    const all = Object.keys(defaultSettings()).sort();
+    const split = [...SHARED_SETTING_KEYS, ...DEVICE_SETTING_KEYS].sort();
+    expect(split).toEqual(all);
+  });
+
+  it("splitSettingsPatch routes each key to its side", () => {
+    const patch: Partial<Settings> = {
+      breakTimerMinutes: 7,
+      writer: "Laptop",
+      playlistPaths: ["a.mp3"],
+      playlistPanelWidth: 300,
+    };
+    expect(splitSettingsPatch(patch)).toEqual({
+      shared: { breakTimerMinutes: 7, writer: "Laptop" },
+      device: { playlistPaths: ["a.mp3"], playlistPanelWidth: 300 },
+    });
+  });
+
+  it("splitSettingsPatch omits keys that are not in the patch", () => {
+    expect(splitSettingsPatch({ patterTimerMinutes: 5 })).toEqual({
+      shared: { patterTimerMinutes: 5 },
+      device: {},
+    });
+  });
+});
+
+describe("decideWriter", () => {
+  it("claims as Primary when the settings file is missing and the device is unnamed", () => {
+    expect(decideWriter("missing", "", "")).toEqual({
+      isWriter: true,
+      claimAs: DEFAULT_WRITER_NAME,
+    });
+  });
+
+  it("claims under the device's own name when no writer is recorded", () => {
+    expect(decideWriter("ok", "", "Laptop")).toEqual({ isWriter: true, claimAs: "Laptop" });
+  });
+
+  it("ignores a stale writer value when the file is missing", () => {
+    expect(decideWriter("missing", "Phone", "Laptop")).toEqual({
+      isWriter: true,
+      claimAs: "Laptop",
+    });
+  });
+
+  it("is the writer when names match, without claiming", () => {
+    expect(decideWriter("ok", "Laptop", " Laptop ")).toEqual({ isWriter: true, claimAs: null });
+  });
+
+  it("is read-only when another device is the writer", () => {
+    expect(decideWriter("ok", "Phone", "Laptop")).toEqual({ isWriter: false, claimAs: null });
+  });
+
+  it("is read-only when the device is unnamed and a writer exists", () => {
+    expect(decideWriter("ok", "Primary", "")).toEqual({ isWriter: false, claimAs: null });
+  });
+
+  it("never claims when the settings file is unreadable", () => {
+    expect(decideWriter("unreadable", "", "")).toEqual({ isWriter: false, claimAs: null });
+    expect(decideWriter("unreadable", "Laptop", "Laptop")).toEqual({
+      isWriter: false,
+      claimAs: null,
+    });
+  });
+});
 
 describe("defaultSettings", () => {
   it("returns correct default values", () => {
@@ -22,7 +96,7 @@ describe("defaultSettings", () => {
     expect(s.playlistPlayedPaths).toEqual([]);
     expect(s.lyricsFontScaleDesktop).toBe(DEFAULT_LYRICS_FONT_SCALE_DESKTOP);
     expect(s.lyricsFontScalePhone).toBe(DEFAULT_LYRICS_FONT_SCALE_PHONE);
-    expect(s.lastBackupTime).toBe(0);
+    expect(s.writer).toBe("");
     expect(s.playlistEditorView).toEqual(defaultPlaylistEditorView());
   });
 
@@ -50,14 +124,15 @@ describe("normalizeSettings", () => {
     expect(s.playlistPlayedPaths).toEqual(["a.mp3"]);
   });
 
-  it("reads lastBackupTime", () => {
-    const s = normalizeSettings({ lastBackupTime: 1_700_000_000_000 });
-    expect(s.lastBackupTime).toBe(1_700_000_000_000);
+  it("reads and trims writer, defaulting to empty", () => {
+    expect(normalizeSettings({ writer: "  Laptop " }).writer).toBe("Laptop");
+    expect(normalizeSettings({}).writer).toBe("");
+    expect(normalizeSettings({ writer: 42 }).writer).toBe("");
   });
 
-  it("defaults lastBackupTime when missing", () => {
-    const s = normalizeSettings({});
-    expect(s.lastBackupTime).toBe(0);
+  it("ignores the obsolete lastBackupTime field", () => {
+    const s = normalizeSettings({ lastBackupTime: 1_700_000_000_000 });
+    expect("lastBackupTime" in s).toBe(false);
   });
 
   it("defaults playlistEditorView when missing", () => {

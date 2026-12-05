@@ -1,5 +1,7 @@
 /**
- * Application-wide settings persisted to CallerBuddySettings.json in CallerBuddyRoot.
+ * Application settings. Shared fields ({@link SHARED_SETTING_KEYS}) persist to
+ * CallerBuddySettings.json in CallerBuddyRoot; the rest persist per device in
+ * localStorage (see device-state.ts).
  * See CallerBuddySpec.md for descriptions of user-configurable values.
  */
 
@@ -140,16 +142,83 @@ export interface Settings {
    * Separate from desktop so each mode keeps its own preference.
    */
   lyricsFontScalePhone: number;
-  /**
-   * Epoch ms of the last successful CallerBuddySongs.json.bak refresh.
-   * 0 means never. Used instead of file lastModified (unreliable on cloud drives).
-   */
-  lastBackupTime: number;
-  /**
-   * Playlist Editor text/rank filters and song-table sort keys.
-   * Survives restart via CallerBuddySettings.json.
-   */
+  /** Playlist Editor text/rank filters and song-table sort keys. */
   playlistEditorView: PlaylistEditorViewSettings;
+  /**
+   * Name of the device allowed to write into CallerBuddyRoot. Empty means no
+   * writer yet (the next device to open the folder claims it).
+   */
+  writer: string;
+}
+
+/** Settings stored in CallerBuddySettings.json and shared by every device. */
+export const SHARED_SETTING_KEYS = [
+  "breakTimerMinutes",
+  "patterTimerMinutes",
+  "writer",
+] as const satisfies readonly (keyof Settings)[];
+
+/** Settings stored per device (localStorage); never written to the shared file. */
+export const DEVICE_SETTING_KEYS = [
+  "playlistPanelWidth",
+  "playlistPanelHeight",
+  "playlistPaths",
+  "playlistPlayedPaths",
+  "lyricsFontScaleDesktop",
+  "lyricsFontScalePhone",
+  "playlistEditorView",
+] as const satisfies readonly (keyof Settings)[];
+
+export type SettingsSubset<K extends readonly (keyof Settings)[]> = Partial<
+  Pick<Settings, K[number]>
+>;
+
+/** Copy only `keys` that are present in `src`. */
+export function pickSettings<K extends readonly (keyof Settings)[]>(
+  src: Partial<Settings>,
+  keys: K,
+): SettingsSubset<K> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    if (k in src) out[k] = src[k];
+  }
+  return out as SettingsSubset<K>;
+}
+
+/** Device name used when the first device claims the write lock without a name. */
+export const DEFAULT_WRITER_NAME = "Primary";
+
+/** How the last read of CallerBuddySettings.json went. */
+export type SettingsFileStatus = "missing" | "unreadable" | "ok";
+
+/**
+ * Decide whether this device is the writer.
+ * - Unreadable file: read-only, never claim (a transient Drive failure must not
+ *   overwrite the shared file).
+ * - Missing file or empty `writer`: claim, as `deviceName` or {@link DEFAULT_WRITER_NAME}.
+ * - Otherwise: writer only when `deviceName` matches `writer`.
+ */
+export function decideWriter(
+  status: SettingsFileStatus,
+  writer: string,
+  deviceName: string,
+): { isWriter: boolean; claimAs: string | null } {
+  if (status === "unreadable") return { isWriter: false, claimAs: null };
+  const name = deviceName.trim();
+  const current = status === "missing" ? "" : writer.trim();
+  if (!current) return { isWriter: true, claimAs: name || DEFAULT_WRITER_NAME };
+  return { isWriter: name !== "" && name === current, claimAs: null };
+}
+
+/** Split a settings patch into the shared-file part and the per-device part. */
+export function splitSettingsPatch(patch: Partial<Settings>): {
+  shared: SettingsSubset<typeof SHARED_SETTING_KEYS>;
+  device: SettingsSubset<typeof DEVICE_SETTING_KEYS>;
+} {
+  return {
+    shared: pickSettings(patch, SHARED_SETTING_KEYS),
+    device: pickSettings(patch, DEVICE_SETTING_KEYS),
+  };
 }
 
 /** Returns a Settings object populated with default values. */
@@ -163,8 +232,8 @@ export function defaultSettings(): Settings {
     playlistPlayedPaths: [],
     lyricsFontScaleDesktop: DEFAULT_LYRICS_FONT_SCALE_DESKTOP,
     lyricsFontScalePhone: DEFAULT_LYRICS_FONT_SCALE_PHONE,
-    lastBackupTime: 0,
     playlistEditorView: defaultPlaylistEditorView(),
+    writer: "",
   };
 }
 
@@ -225,7 +294,7 @@ export function normalizeSettings(raw: unknown): Settings {
       LYRICS_FONT_SCALE_MIN,
       LYRICS_FONT_SCALE_MAX,
     ),
-    lastBackupTime: pickNum("lastBackupTime", defaults.lastBackupTime, 0),
     playlistEditorView: normalizePlaylistEditorView(obj["playlistEditorView"]),
+    writer: typeof obj["writer"] === "string" ? obj["writer"].trim() : defaults.writer,
   };
 }

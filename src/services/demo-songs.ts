@@ -19,12 +19,15 @@ export const DEMO_SONG_FILES = [
   "Cotton Eyed Joe.mp3",
 ] as const;
 
-/** True when the directory has no files or subfolders. */
+/**
+ * True when the directory has no files or subfolders, ignoring
+ * CallerBuddySettings.json (written when the first device claims the folder).
+ */
 export async function isDirectoryEmpty(
   dirHandle: FileSystemDirectoryHandle,
 ): Promise<boolean> {
   const entries = await listDirectory(dirHandle);
-  return entries.length === 0;
+  return entries.every((e) => e.kind === "file" && e.name === "CallerBuddySettings.json");
 }
 
 /**

@@ -10,6 +10,8 @@ vi.mock("./file-system-service.js", () => ({
   readTextFile: vi.fn(),
   writeTextFile: vi.fn(),
   fileExists: vi.fn(),
+  getFileLastModified: vi.fn(),
+  ReadOnlyError: class ReadOnlyError extends Error {},
 }));
 
 import {
@@ -24,6 +26,7 @@ import {
   persistedSongsEqual,
   isSongsJsonBackupDue,
   maybeRefreshSongsJsonBackup,
+  songsJsonBackupTime,
   SONGS_BAK_MAX_AGE_MS,
 } from "./song-library.js";
 import {
@@ -31,6 +34,8 @@ import {
   readTextFile,
   writeTextFile,
   fileExists,
+  getFileLastModified,
+  ReadOnlyError,
 } from "./file-system-service.js";
 
 // ---------------------------------------------------------------------------
@@ -405,6 +410,42 @@ describe("loadSongsJson", () => {
 
     await expect(loadSongsJson(fakeDirHandle)).rejects.toThrow(/valid JSON/);
     expect(writeTextFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("songsJsonBackupTime", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses the .bak file's lastModified", async () => {
+    vi.mocked(getFileLastModified).mockResolvedValue(1_700_000_000_000);
+    expect(await songsJsonBackupTime(fakeDirHandle)).toBe(1_700_000_000_000);
+    expect(getFileLastModified).toHaveBeenCalledWith(fakeDirHandle, "CallerBuddySongs.json.bak");
+  });
+
+  it("is 0 (never) when the .bak file is missing, so a backup is due", async () => {
+    vi.mocked(getFileLastModified).mockResolvedValue(null);
+    const t = await songsJsonBackupTime(fakeDirHandle);
+    expect(t).toBe(0);
+    expect(isSongsJsonBackupDue(t)).toBe(true);
+  });
+});
+
+describe("loadAndMergeSongs on a read-only device", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetOrphanRemovalPendingForTests();
+  });
+
+  it("returns merged songs even though the save is refused", async () => {
+    vi.mocked(fileExists).mockResolvedValue(false);
+    vi.mocked(listDirectory).mockResolvedValue([{ name: "new.mp3", kind: "file" }]);
+    vi.mocked(writeTextFile).mockRejectedValue(new ReadOnlyError());
+
+    const songs = await loadAndMergeSongs(fakeDirHandle);
+    expect(songs.map((s) => s.musicFile)).toEqual(["new.mp3"]);
+    expect(writeTextFile).toHaveBeenCalledTimes(1);
   });
 });
 

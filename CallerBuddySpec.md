@@ -65,11 +65,29 @@ put any persistent state it needs in this location.
 In addition to the original song (MP3) file and the possible lyric file
 (Markdown; HTML/text may be imported and converted), the app will have some general settings that will be put in a CallerBuddySettings.json
 file and a small table of data associated with each song in a CallerBuddySongs.json file.
-It is possible that these files are in the cloud and are being accessed
-simultaneously from two different devices. This is not a important scenario, so
-it is enough that the updates are atomic. If updates are lost (atomically) that
-is acceptable. If it is easy to keep the window where updates might be lost
-small, that should be done, but it is not critical as the scenario is unlikely.
+A copy of CallerBuddySongs.json is saved as CallerBuddySongs.json.bak when that
+file is missing or its last-modified time is more than 72 hours old.
+
+CallerBuddySettings.json holds only settings shared by every device (break and
+patter timer defaults) and `writer`, the name of the one device allowed to change
+the folder. Per-device state (playlist and played marks, panel sizes, lyrics font
+scales, playlist editor view, and the device's own name) lives in the browser's
+localStorage on that device and is cleared by Reset CallerBuddy. Reset never
+changes the CallerBuddySongs folder.
+
+The folder is usually on a cloud drive (Google Drive, OneDrive) that may be used
+from several devices. Cloud drives replace whole files (last upload wins), so
+CallerBuddy uses a single writer instead of merging:
+ * On load, a device whose name matches `writer` is read-write. If the settings
+   file is missing or `writer` is empty, the device becomes the writer without
+   prompting (named "Primary" if it has no name). If the settings file exists
+   but cannot be read, the device is read-only and never claims.
+ * Every other device is read-only: it writes nothing in the folder (no imports,
+   edits, play history, `lastUsed`, or backups), but still keeps its own playlist.
+   The top bar is yellow and a ReadOnly button left of the ☰ menu offers Become
+   Writer, which records this device's name in `writer`.
+ * Writer status is re-checked when the window regains focus, so an old writer
+   becomes read-only once the new `writer` value syncs.
 
 At a high level, the app is given a folder (possibly in the cloud), and it plays
 songs and reads and writes information from this folder, as well as plays music

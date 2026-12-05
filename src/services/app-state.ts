@@ -126,6 +126,13 @@ export class AppState extends EventTarget {
    */
   lastSongEndedMs: number | null = null;
 
+  /**
+   * True when this device holds the write lock (its device name matches
+   * `settings.writer`). False means read-only: nothing is written into CallerBuddyRoot.
+   * Starts true so the welcome flow behaves as before a folder is opened.
+   */
+  isWriter = true;
+
   /** Lowercased CallerBuddyRoot-relative playlist keys (paths or musicFile). */
   private playedSongPaths = new Set<string>();
 
@@ -148,6 +155,12 @@ export class AppState extends EventTarget {
   setRoot(handle: FileSystemDirectoryHandle): void {
     this.rootHandle = handle;
     this.emit(StateEvents.ROOT_CHANGED);
+  }
+
+  setIsWriter(isWriter: boolean): void {
+    if (this.isWriter === isWriter) return;
+    this.isWriter = isWriter;
+    this.emit(StateEvents.CHANGED);
   }
 
   setDemoOfferPending(pending: boolean): void {

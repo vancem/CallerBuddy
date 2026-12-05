@@ -409,7 +409,7 @@ export class WelcomeView extends LitElement {
     this.resetInProgress = true;
     this.pickerError = "";
     try {
-      const result = await resetCallerBuddyBrowserState(callerBuddy.state.rootHandle);
+      const result = await resetCallerBuddyBrowserState();
       if (result === "needs-manual") {
         this.finishResetNeedsManual();
       }
@@ -440,8 +440,9 @@ export class WelcomeView extends LitElement {
       >
         <h2 id="reset-confirm-title" class="prompt-title">Reset CallerBuddy?</h2>
         <p class="prompt-body">
-          This clears CallerBuddy settings and the saved folder connection.
-          Your song files in the CallerBuddySongs folder are not deleted.
+          This clears this device's CallerBuddy state (playlist, window sizes,
+          device name) and the saved folder connection. Nothing in the
+          CallerBuddySongs folder is changed.
           You will need to choose or reconnect a folder after reset.
         </p>
         <div class="prompt-cta prompt-cta-stack">

@@ -3,7 +3,7 @@
  *
  * Layout:
  *  ┌─────────────────────────────────────────────────────┐
- *  │ [Tab1] [Tab2] [Tab3]                     [⚙ Menu]  │
+ *  │ [Tab1] [Tab2] [Tab3]        [ReadWrite] [?] [☰]   │
  *  ├─────────────────────────────────────────────────────┤
  *  │                                                     │
  *  │              Active tab content                     │
@@ -23,7 +23,8 @@
 import { LitElement, css, html, nothing, type PropertyValues } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { callerBuddy } from "../caller-buddy.js";
-import { modalOverlayStyles, alertDialogStyles } from "../styles/chrome.js";
+import { modalOverlayStyles, alertDialogStyles, ctxHelpBtnStyles } from "../styles/chrome.js";
+import { openHelpSection } from "../utils/ui-help.js";
 import { StateEvents, TabType, type EditorTabData, type TabInfo } from "../services/app-state.js";
 import {
   DIR_PICKER_IMPORT_ID,
@@ -44,6 +45,7 @@ import "./song-play.js";
 import "./song-onboard.js";
 import "./song-history-view.js";
 import { HelpView } from "./help-view.js";
+import "./writer-dialog.js";
 
 /** Records that the user answered the one-time startup fullscreen prompt. */
 const FS_STARTUP_PROMPT_KEY = "callerbuddy.fsStartupPrompt";
@@ -79,6 +81,7 @@ export class AppShell extends LitElement {
   @state() private showResetConfirm = false;
   @state() private resetInProgress = false;
   @state() private showStorageRecovery = false;
+  @state() private showWriterDialog = false;
   @state() private alertMessage = "";
 
   private _boundKeydown = (e: KeyboardEvent) => this.onKeydown(e);
@@ -462,10 +465,11 @@ export class AppShell extends LitElement {
   render() {
     const { tabs, activeTabId } = callerBuddy.state;
     const activeTab = callerBuddy.state.getActiveTab();
+    const readOnly = !!callerBuddy.state.rootHandle && !callerBuddy.state.isWriter;
 
     return html`
       <div class="shell">
-        <header class="top-bar">
+        <header class="top-bar ${readOnly ? "read-only" : ""}">
           <cb-tab-bar
             .tabs=${tabs}
             .activeTabId=${activeTabId}
@@ -473,6 +477,29 @@ export class AppShell extends LitElement {
             @tab-close=${this.onTabClose}
           ></cb-tab-bar>
           <div class="global-controls">
+            ${callerBuddy.state.rootHandle
+              ? html`
+                  <button
+                    type="button"
+                    class="writer-btn"
+                    title=${readOnly
+                      ? "This device is read-only. Click to become the writer."
+                      : "This device is the writer. Click to rename it."}
+                    @click=${this.openWriterDialog}
+                  >
+                    ${readOnly ? "ReadOnly" : "ReadWrite"}
+                  </button>
+                  <button
+                    type="button"
+                    class="ctx-help-btn"
+                    title="Help: read-write and read-only devices"
+                    aria-label="Help: read-write and read-only devices"
+                    @click=${() => openHelpSection("read-write-and-read-only-devices")}
+                  >
+                    ?
+                  </button>
+                `
+              : nothing}
             <button
               type="button"
               class="menu-btn"
@@ -535,6 +562,11 @@ export class AppShell extends LitElement {
           : nothing}
         ${this.showLogs ? this.renderLogModal() : nothing}
         ${this.showResetConfirm ? this.renderResetConfirm() : nothing}
+        ${this.showWriterDialog
+          ? html`<cb-writer-dialog
+              @close=${() => (this.showWriterDialog = false)}
+            ></cb-writer-dialog>`
+          : nothing}
         ${this.showStorageRecovery
           ? renderSiteDataRecoveryDialog(() => {
               this.showStorageRecovery = false;
@@ -937,6 +969,12 @@ export class AppShell extends LitElement {
     this.showMenu = false;
   }
 
+  private openWriterDialog() {
+    log.info(`[ui] writer button (${callerBuddy.state.isWriter ? "ReadWrite" : "ReadOnly"})`);
+    this.showMenu = false;
+    this.showWriterDialog = true;
+  }
+
   private onResetCallerBuddy() {
     log.info(`[ui] menu: Reset CallerBuddy`);
     this.showMenu = false;
@@ -953,7 +991,7 @@ export class AppShell extends LitElement {
     this.resetInProgress = true;
     log.info(`[ui] reset confirm: Reset CallerBuddy`);
     try {
-      const result = await resetCallerBuddyBrowserState(callerBuddy.state.rootHandle);
+      const result = await resetCallerBuddyBrowserState();
       if (result === "needs-manual") {
         this.finishResetNeedsManual();
       }
@@ -984,8 +1022,9 @@ export class AppShell extends LitElement {
       >
         <h2 id="reset-confirm-title" class="fs-startup-title">Reset CallerBuddy?</h2>
         <p class="fs-startup-body">
-          This clears CallerBuddy settings and the saved folder connection.
-          Your song files in the CallerBuddySongs folder are not deleted.
+          This clears this device's CallerBuddy state (playlist, window sizes,
+          device name) and the saved folder connection. Nothing in the
+          CallerBuddySongs folder is changed.
           You will need to choose or reconnect a folder after reset.
         </p>
         <div class="fs-startup-actions">
@@ -1124,6 +1163,7 @@ export class AppShell extends LitElement {
   static styles = [
     modalOverlayStyles,
     alertDialogStyles,
+    ctxHelpBtnStyles,
     css`
     :host {
       display: block;
@@ -1155,9 +1195,35 @@ export class AppShell extends LitElement {
       flex-shrink: 0;
     }
 
+    /* Read-only device: the whole bar (including the tab strip) turns yellow. */
+    .top-bar.read-only {
+      --cb-tab-bar-bg: var(--cb-read-only-bar-bg);
+    }
+
     cb-tab-bar {
       flex: 1;
       min-width: 0;
+    }
+
+    .writer-btn {
+      background: none;
+      border: 1px solid var(--cb-border-strong);
+      border-radius: 4px;
+      color: var(--cb-fg);
+      font-size: 0.8rem;
+      font-family: inherit;
+      padding: 2px 8px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .top-bar.read-only .writer-btn {
+      border-color: var(--cb-fg);
+      font-weight: 600;
+    }
+
+    .global-controls .ctx-help-btn {
+      margin: 0 4px 0 6px;
     }
 
     .global-controls {
