@@ -3,7 +3,7 @@
  *
  * Layout:
  *  ┌─────────────────────────────────────────────────────┐
- *  │ [Tab1] [Tab2] [Tab3]        [ReadWrite] [?] [☰]   │
+ *  │ [Tab1] [Tab2] [Tab3]          [ReadWrite ?] [☰]   │
  *  ├─────────────────────────────────────────────────────┤
  *  │                                                     │
  *  │              Active tab content                     │
@@ -23,7 +23,7 @@
 import { LitElement, css, html, nothing, type PropertyValues } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { callerBuddy } from "../caller-buddy.js";
-import { modalOverlayStyles, alertDialogStyles, ctxHelpBtnStyles } from "../styles/chrome.js";
+import { modalOverlayStyles, alertDialogStyles } from "../styles/chrome.js";
 import { openHelpSection } from "../utils/ui-help.js";
 import { StateEvents, TabType, type EditorTabData, type TabInfo } from "../services/app-state.js";
 import {
@@ -479,25 +479,27 @@ export class AppShell extends LitElement {
           <div class="global-controls">
             ${callerBuddy.state.rootHandle
               ? html`
-                  <button
-                    type="button"
-                    class="writer-btn"
-                    title=${readOnly
-                      ? "This device is read-only. Click to become the writer."
-                      : "This device is the writer. Click to rename it."}
-                    @click=${this.openWriterDialog}
-                  >
-                    ${readOnly ? "ReadOnly" : "ReadWrite"}
-                  </button>
-                  <button
-                    type="button"
-                    class="ctx-help-btn"
-                    title="Help: read-write and read-only devices"
-                    aria-label="Help: read-write and read-only devices"
-                    @click=${() => openHelpSection("read-write-and-read-only-devices")}
-                  >
-                    ?
-                  </button>
+                  <div class="writer-btn" role="group" aria-label="Read-write status">
+                    <button
+                      type="button"
+                      class="writer-btn-main"
+                      title=${readOnly
+                        ? "This device is read-only. Click to become the writer."
+                        : "This device is the writer. Click to rename it."}
+                      @click=${this.openWriterDialog}
+                    >
+                      ${readOnly ? "ReadOnly" : "ReadWrite"}
+                    </button>
+                    <button
+                      type="button"
+                      class="writer-btn-help"
+                      title="Help: read-write and read-only devices"
+                      aria-label="Help: read-write and read-only devices"
+                      @click=${() => openHelpSection("read-write-and-read-only-devices")}
+                    >
+                      ?
+                    </button>
+                  </div>
                 `
               : nothing}
             <button
@@ -1163,7 +1165,6 @@ export class AppShell extends LitElement {
   static styles = [
     modalOverlayStyles,
     alertDialogStyles,
-    ctxHelpBtnStyles,
     css`
     :host {
       display: block;
@@ -1205,25 +1206,60 @@ export class AppShell extends LitElement {
       min-width: 0;
     }
 
+    /* Label and its help share one border. Height stays inside the tab bar. */
     .writer-btn {
-      background: none;
+      display: inline-flex;
+      align-items: center;
+      height: 1.7rem;
       border: 1px solid var(--cb-border-strong);
       border-radius: 4px;
       color: var(--cb-fg);
-      font-size: 0.8rem;
-      font-family: inherit;
-      padding: 2px 8px;
-      cursor: pointer;
       flex-shrink: 0;
+      box-sizing: border-box;
+    }
+
+    .writer-btn-main,
+    .writer-btn-help {
+      background: none;
+      border: none;
+      color: inherit;
+      font-family: inherit;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .writer-btn-main {
+      font-size: 0.8rem;
+      padding: 0 0.45rem;
+      height: 100%;
+    }
+
+    .writer-btn-help {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.05rem;
+      height: 1.05rem;
+      margin-right: 0.3rem;
+      font-size: 0.68rem;
+      font-weight: 700;
+      line-height: 1;
+      border-radius: 50%;
+      border: 1px solid var(--cb-accent);
+      color: var(--cb-accent);
+    }
+
+    .writer-btn-help:hover {
+      border-color: var(--cb-accent-hover);
+      color: var(--cb-accent-hover);
     }
 
     .top-bar.read-only .writer-btn {
       border-color: var(--cb-fg);
-      font-weight: 600;
     }
 
-    .global-controls .ctx-help-btn {
-      margin: 0 4px 0 6px;
+    .top-bar.read-only .writer-btn-main {
+      font-weight: 600;
     }
 
     .global-controls {

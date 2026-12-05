@@ -53,7 +53,8 @@ operations on CallerBuddy as a whole.   Resetting CallerBuddy,
 [Song History](#song-history), 
 and Help are in this menu, among other things.  Generally speaking, you will use this
 menu rarely.  Just left of the ☰ is a **ReadWrite** or **ReadOnly** button that
-shows whether this device can change your songs (see
+shows whether this device can change your songs.  The **?** inside that button
+opens help for it (see
 [Read-write and read-only devices](#read-write-and-read-only-devices)).
 
 ## Song History
@@ -497,7 +498,7 @@ To prevent this, only one device, the **writer**, saves changes to the
 ### Read-write and read-only devices
 
 The button just left of the ☰ menu shows whether this device can change
-your songs.
+your songs.  The **?** inside the button opens this section.
 
  * **ReadWrite** means this device is the writer.  Everything works
    normally.  The first device to open a **CallerBuddySongs** folder becomes
