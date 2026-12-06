@@ -1,5 +1,5 @@
-/* built: 2026-12-05T22:40:41.707Z */
-const CACHE_NAME = "callerbuddy-v1.0.17-48cd3080-dirty";
+/* built: 2026-12-06T06:27:16.069Z */
+const CACHE_NAME = "callerbuddy-v1.0.18-6df1502e-dirty";
 const PRECACHE_URLS = ["","index.html"];
 
 /**

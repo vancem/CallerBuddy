@@ -501,15 +501,20 @@ The button just left of the ☰ menu shows whether this device can change
 your songs.  The **?** inside the button opens this section.
 
  * **ReadWrite** means this device is the writer.  Everything works
-   normally.  The first device to open a **CallerBuddySongs** folder becomes
+   normally.  When a song played the history for that song is updated and
+   shows up in the playlist editor.   You can also import new songs,
+   or modify the tempo, pitch or volume of a song.
+   The first device to open a **CallerBuddySongs** folder becomes
    the writer automatically and is named **Primary**.  Click the button to
    give it a better name (for example "Laptop").
  * **ReadOnly** means another device is the writer, and the top bar turns
    yellow.  You can browse songs, build a playlist, and play songs, but
-   CallerBuddy changes nothing in the **CallerBuddySongs** folder: songs you
-   songs are not recorded as played, imports and edits are refused, and
-   setting changes last only until CallerBuddy restarts.  This device still
-   remembers its own playlist and window sizes.
+   CallerBuddy changes nothing in the **CallerBuddySongs** folder: when
+   you play a song its history is NOT updated,
+   imports and edits are refused, and
+   setting changes last only until CallerBuddy restarts.  Playlist can be
+   created, and modified, and they will survive restart of CallerBuddy, but
+   these playlists are local to the device that created them.
 
 To move the writer to another device, click **ReadOnly** on that device.
 The dialog shows the current writer's name and when this device's copy of
