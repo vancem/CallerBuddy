@@ -49,7 +49,8 @@ a reconnection process first but you still ultimately end in the playlist editor
 
 In the upper right corner of CallerBuddy is a ☰ icon that activates a menu of 
 operations on CallerBuddy as a whole.   Resetting CallerBuddy, 
-[Adding Songs](#adding-songs-to-callerbuddy), 
+[Adding Songs](#adding-songs-to-callerbuddy) (one at a time or with
+[Bulk Import](#bulk-importing-songs)), 
 [Song History](#song-history), 
 and Help are in this menu, among other things.  Generally speaking, you will use this
 menu rarely.  Just left of the ☰ is a **ReadWrite** or **ReadOnly** button that
@@ -142,7 +143,8 @@ folder editor tab.
 
 If you right click on a row of a song, all the operations you can perform on the song
 are present in a context menu.   To support touch, there is a ⋮ icon at the far right
-of each row that also gets you to this context menu.
+of each row that also gets you to this context menu.  Folder rows have a similar
+menu (open, move all songs, delete; see [SubFolders](#subfolders-in-callerbuddy)).
 
 You can remove items in the playlist by clicking the X beside the entry, you can 
 remove all entries in the list with the 'Reset' button at the bottom (Ctrl+R).
@@ -811,6 +813,53 @@ that song again, and make different choices.  CallerBuddy will warn
 me that I am overwriting my previous work, but I can force that
 overwrite, and use my new importation.  
 
+### Bulk importing songs
+
+If you already have a folder full of songs (for example from other caller
+software), importing them one at a time is tedious.  **Bulk Import…** in the
+App ☰ menu imports a whole folder at once.  If you are bulk importing many 
+songs it is recommended that you do so into a folder for that import so you 
+can look over the result and if needed, delete the folder and start over, or
+if successful move all the imported songs into their final folder.  (both
+of these folder operations are on the ... menu on the right side of the
+folder's row).
+
+1. Choose **Bulk Import…** and pick the folder that holds the songs.
+   Only the top level of that folder is looked at (subfolders are ignored).
+2. CallerBuddy finds every music file (`.mp3`, `.m4a`, `.wav`) and pairs it
+   with a lyrics file that has the **same name** but a lyrics extension
+   (`.md`, `.html`, `.htm` or `.txt`).  For example `BS 2469 - Witch Doctor.mp3`
+   pairs with `BS 2469 - Witch Doctor.html`.  A music file with a lyrics file
+   is treated as a **Singing** call, one without is treated as **Patter**.
+3. A table shows one row per music file:
+   * **Import**: uncheck a row to leave that song out.  The checkbox in the
+     header checks or unchecks every row.
+   * **Music file**: the source file name, with notes about the lyrics
+     file and any problems underneath.
+   * **Label** and **Title**: what CallerBuddy deduced from the file name.
+     Fix them if needed; the imported files are named LABEL - TITLE.
+   * **Type**: change **Singing** to **Patter** to import the music only
+     (the lyrics file is ignored).  Changing **Patter** to **Singing** creates
+     a lyrics file from a template with the title and a skeleton figure,
+     ready for you to [edit](#edit-lyrics).
+4. **Target folder** is where the songs go.  Leave it empty to use the
+   playlist editor's folder, or type a subfolder name (use / for nested
+   folders such as `Singing/New`).  It is created if it does not exist.
+5. If a song would replace a file that is already in the target folder, the row
+   says so and starts **unchecked**.  Check it again if you do want to
+   overwrite.  Two checked rows that would get the same file name must be
+   fixed before you can import.
+6. Below the buttons, CallerBuddy says how many files in the source folder were
+   not used (no matching music file, or not a music or lyrics file).  Click
+   that line to see their names.
+7. Press **Import**.  Lyrics are converted to Markdown the same way as a
+   single import.  Press **Cancel** to close the tab without importing anything.
+
+Bulk import does not show each song's lyrics before importing, so it is worth
+opening a few of the imported singing calls in the
+[lyrics editor](#edit-lyrics) to check the conversion.  To fix one song,
+you can always re-import it with **Import Song from Folder…**.
+
 ## SubFolders in CallerBuddy
 
 Storing all your songs in the single **CallerBuddySongs** folder is frankly
@@ -853,6 +902,18 @@ To support folders, CallerBuddy provides:
  * When you import a song, it imports into the currently active folder.  
  * CallerBuddy supports a right click (or ⋮) menu to rename a song
    and as part of this renaming you can move it to a new folder.  
+ * Folders have a right click (or ⋮) menu too:
+   * **Open in new tab** opens the folder in its own tab.
+   * **Move all songs…** moves every song directly in that folder (not in its
+     subfolders) to a folder you pick (it defaults to the folder you are
+     viewing).  File names and the extra song information (rank, play
+     history, loop points…) are kept.  A song whose file name already exists
+     in the target folder is skipped, and CallerBuddy tells you which ones
+     were skipped.  The folder itself is left in place.
+   * **Delete folder…** permanently deletes the folder and **everything** in it,
+     including its subfolders.  The confirmation dialog first tells you how
+     many songs and files will be deleted.  Songs from that folder are also
+     removed from the playlist.
 
 In short, folders work like you probably expect they do.  You can move songs
 around outside of CallerBuddy using the OS file explorer and CallerBuddy will

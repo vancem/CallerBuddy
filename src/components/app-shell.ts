@@ -35,6 +35,7 @@ import { log, getRecentLogs, clearRecentLogs } from "../services/logger.js";
 import { isPhoneLikeTouchDevice } from "../utils/device-traits.js";
 import { bumpLyricsScale } from "../utils/lyrics-scale.js";
 import { renderAlertDialog, renderSiteDataRecoveryDialog } from "../utils/ui-alert.js";
+import { formatUnknownError } from "../utils/format.js";
 
 // Side-effect imports to register custom elements
 import "./tab-bar.js";
@@ -43,6 +44,7 @@ import { PlaylistEditor } from "./playlist-editor.js";
 import "./playlist-play.js";
 import "./song-play.js";
 import "./song-onboard.js";
+import "./bulk-import.js";
 import "./song-history-view.js";
 import { HelpView } from "./help-view.js";
 import "./writer-dialog.js";
@@ -720,6 +722,8 @@ export class AppShell extends LitElement {
       }
       case TabType.SongOnboard:
         return html`<song-onboard></song-onboard>`;
+      case TabType.BulkImport:
+        return html`<bulk-import></bulk-import>`;
       case TabType.SongHistory:
         return html`<song-history-view></song-history-view>`;
       default:
@@ -770,6 +774,17 @@ export class AppShell extends LitElement {
           @click=${this.onImportSongFolder}
         >
           Import Song from Folder…
+        </button>
+        <button
+          class="menu-item"
+          role="menuitem"
+          ?disabled=${!canUseEditorFolder}
+          title=${canUseEditorFolder
+            ? "Import every song in a folder into this playlist editor folder"
+            : "Switch to a playlist editor to import songs into that folder"}
+          @click=${this.onBulkImport}
+        >
+          Bulk Import…
         </button>
         <button
           class="menu-item"
@@ -1104,6 +1119,32 @@ export class AppShell extends LitElement {
       await callerBuddy.openSongOnboardFromFolder(dirHandle);
     } catch {
       // user cancelled or picker unavailable
+    }
+  }
+
+  private async onBulkImport() {
+    log.info(`[ui] menu: Bulk Import`);
+    this.showMenu = false;
+    if (!callerBuddy.state.importTargetDir()) return;
+    if (callerBuddy.state.tabs.some((t) => t.type === TabType.BulkImport)) {
+      this.alertMessage =
+        "Please complete or cancel the current bulk import before starting a new one.";
+      return;
+    }
+    let dirHandle: FileSystemDirectoryHandle;
+    try {
+      dirHandle = await window.showDirectoryPicker({
+        id: DIR_PICKER_IMPORT_ID,
+        mode: "read",
+      });
+    } catch {
+      return; // user cancelled or picker unavailable
+    }
+    try {
+      await callerBuddy.openBulkImport(dirHandle);
+    } catch (err) {
+      log.warn("Bulk import: could not read folder:", err);
+      this.alertMessage = `Could not read "${dirHandle.name}": ${formatUnknownError(err)}`;
     }
   }
 

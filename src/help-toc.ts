@@ -30,6 +30,7 @@ export const HELP_TOC: HelpTocEntry[] = [
   { id: "offline-callerbuddy", title: "Offline CallerBuddy" },
   { id: "adding-songs-to-callerbuddy", title: "Adding Songs to CallerBuddy" },
   { id: "importing-songs", title: "Importing songs", indent: true },
+  { id: "bulk-importing-songs", title: "Bulk importing songs", indent: true },
   { id: "subfolders-in-callerbuddy", title: "SubFolders in CallerBuddy" },
   { id: "appendix", title: "Appendix" },
   { id: "how-callerbuddy-stores-the-data-it-needs", title: "How CallerBuddy Stores Data", indent: true },

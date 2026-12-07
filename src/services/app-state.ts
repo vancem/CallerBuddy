@@ -22,6 +22,7 @@ export const TabType = {
   PlaylistPlay: "playlist-play",
   SongPlay: "song-play",
   SongOnboard: "song-onboard",
+  BulkImport: "bulk-import",
   SongHistory: "song-history",
   Help: "help",
 } as const;
@@ -286,6 +287,20 @@ export class AppState extends EventTarget {
     if (this.playlist.length === before) return;
     this.playedSongPaths.delete(targetKey);
     this.emit(StateEvents.PLAYLIST_CHANGED);
+  }
+
+  /**
+   * Remove every playlist row (and played mark) whose root-relative path is
+   * inside the folder `folderRelPath` (e.g. "Singing/Old"), at any depth.
+   */
+  removePlaylistEntriesUnderFolder(folderRelPath: string): void {
+    const prefix = folderRelPath.toLowerCase().replace(/\/+$/, "") + "/";
+    const before = this.playlist.length;
+    this.playlist = this.playlist.filter((s) => !this.playlistEntryKey(s).startsWith(prefix));
+    for (const key of [...this.playedSongPaths]) {
+      if (key.startsWith(prefix)) this.playedSongPaths.delete(key);
+    }
+    if (this.playlist.length !== before) this.emit(StateEvents.PLAYLIST_CHANGED);
   }
 
   /**

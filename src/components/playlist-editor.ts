@@ -119,6 +119,20 @@ export class PlaylistEditor extends LitElement {
   @state() private renameDestRelPath = "";
   @state() private renameFoldersLoading = false;
 
+  /** Subfolder pending delete confirmation; summary is null while counting. */
+  @state() private deleteFolderTarget: {
+    name: string;
+    summary: { songs: number; subfolders: number; files: number } | null;
+  } | null = null;
+  @state() private deleteFolderInProgress = false;
+
+  /** Subfolder whose songs are being moved (null when dialog closed). */
+  @state() private moveAllSourceName: string | null = null;
+  @state() private moveAllFolders: FolderRef[] = [];
+  @state() private moveAllDestRelPath = "";
+  @state() private moveAllFoldersLoading = false;
+  @state() private moveAllInProgress = false;
+
   /** Create-folder dialog (opened from the app menu). */
   @state() private createFolderOpen = false;
   @state() private createFolderName = "";
@@ -351,6 +365,16 @@ export class PlaylistEditor extends LitElement {
       this.cancelDeleteSong();
       return;
     }
+    if (e.key === "Escape" && this.deleteFolderTarget) {
+      e.preventDefault();
+      this.cancelDeleteFolder();
+      return;
+    }
+    if (e.key === "Escape" && this.moveAllSourceName) {
+      e.preventDefault();
+      this.cancelMoveAll();
+      return;
+    }
 
     const inTypingControl = this.isEventFromTypingControl(e);
     if (e.key === "Escape" && !inTypingControl) {
@@ -469,6 +493,8 @@ export class PlaylistEditor extends LitElement {
       this.createFolderOpen ||
       Boolean(this.renameSongTarget) ||
       Boolean(this.deleteConfirmSong) ||
+      Boolean(this.deleteFolderTarget) ||
+      Boolean(this.moveAllSourceName) ||
       Boolean(this.contextTarget)
     );
   }
@@ -1150,6 +1176,8 @@ export class PlaylistEditor extends LitElement {
         <!-- Context menu -->
         ${this.renderContextMenu()}
         ${this.renderDeleteConfirm()}
+        ${this.renderDeleteFolderConfirm()}
+        ${this.renderMoveAllDialog()}
         ${this.renderRenameDialog()}
         ${this.renderCreateFolderDialog()}
         ${this.renderGettingStartedHint()}
@@ -1261,6 +1289,13 @@ export class PlaylistEditor extends LitElement {
         <button class="menu-item" role="menuitem"
           @click=${() => this.openFolderInNewTabFromCtx(folderName)}
         >Open in new tab</button>
+        <hr />
+        <button class="menu-item" role="menuitem"
+          @click=${() => this.requestMoveAllFromCtx(folderName)}
+        >Move all songs…</button>
+        <button class="menu-item menu-item-danger" role="menuitem"
+          @click=${() => this.requestDeleteFolderFromCtx(folderName)}
+        >Delete folder…</button>
       </div>
     `;
   }
@@ -1760,6 +1795,265 @@ export class PlaylistEditor extends LitElement {
               Cancel
             </button>
           </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // -- Folder delete / move all songs ---------------------------------------
+
+  private requestDeleteFolderFromCtx(name: string) {
+    this.contextTarget = null;
+    const parent = this.currentHandle;
+    if (!parent) return;
+    this.deleteFolderTarget = { name, summary: null };
+    void (async () => {
+      try {
+        const summary = await callerBuddy.summarizeFolder(await parent.getDirectoryHandle(name));
+        if (this.deleteFolderTarget?.name === name) {
+          this.deleteFolderTarget = { name, summary };
+        }
+      } catch (err) {
+        log.warn(`playlist-editor: could not summarize folder "${name}":`, err);
+        this.deleteFolderTarget = null;
+        this.alertMessage = `Could not read the folder "${name}".`;
+      }
+    })();
+  }
+
+  private cancelDeleteFolder() {
+    if (this.deleteFolderInProgress) return;
+    this.deleteFolderTarget = null;
+  }
+
+  private async confirmDeleteFolder() {
+    const target = this.deleteFolderTarget;
+    const parent = this.currentHandle;
+    if (!target || !parent || this.deleteFolderInProgress) return;
+    this.deleteFolderInProgress = true;
+    try {
+      await callerBuddy.deletePlaylistSubfolder(parent, target.name);
+      this.deleteFolderTarget = null;
+      await this.refreshSubfolders();
+    } catch (err) {
+      log.error(`Failed to delete folder "${target.name}":`, err);
+      this.alertMessage =
+        err instanceof Error
+          ? err.message
+          : "Could not delete the folder. Check folder permissions and try again.";
+    } finally {
+      this.deleteFolderInProgress = false;
+    }
+  }
+
+  private renderDeleteFolderConfirm() {
+    const target = this.deleteFolderTarget;
+    if (!target) return nothing;
+    const s = target.summary;
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+    return html`
+      <div
+        class="delete-confirm-overlay cb-modal-overlay"
+        @click=${(e: MouseEvent) => {
+          if (e.target !== e.currentTarget) return;
+          this.cancelDeleteFolder();
+        }}
+      >
+        <div
+          class="delete-confirm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-folder-title"
+          @click=${(e: Event) => e.stopPropagation()}
+        >
+          <h2 id="delete-folder-title" class="delete-confirm-title">Delete folder?</h2>
+          <p class="delete-confirm-body">
+            Permanently delete the folder <strong>${target.name}</strong> and
+            everything in it?
+            ${s
+              ? s.files === 0 && s.subfolders === 0
+                ? html`The folder is empty.`
+                : html`This deletes <strong>${plural(s.songs, "song")}</strong>
+                    (${plural(s.files, "file")} in total${s.subfolders
+                      ? `, including ${plural(s.subfolders, "subfolder")}`
+                      : ""}).`
+              : html`Counting its contents…`}
+            This cannot be undone.
+          </p>
+          <div class="delete-confirm-actions">
+            <button
+              type="button"
+              class="delete-confirm-danger"
+              ?disabled=${this.deleteFolderInProgress || !s}
+              @click=${() => void this.confirmDeleteFolder()}
+            >
+              ${this.deleteFolderInProgress ? "Deleting…" : "Delete folder"}
+            </button>
+            <button
+              type="button"
+              class="delete-confirm-secondary"
+              ?disabled=${this.deleteFolderInProgress}
+              @click=${() => this.cancelDeleteFolder()}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private requestMoveAllFromCtx(name: string) {
+    this.contextTarget = null;
+    this.moveAllSourceName = name;
+    this.moveAllFolders = [];
+    this.moveAllDestRelPath = "";
+    this.moveAllFoldersLoading = true;
+    void this.loadMoveAllFolders(name);
+  }
+
+  /** Every folder except the source, defaulting to the folder this editor shows. */
+  private async loadMoveAllFolders(sourceName: string) {
+    try {
+      const current = this.currentHandle;
+      const source = current ? await current.getDirectoryHandle(sourceName) : null;
+      const folders: FolderRef[] = [];
+      let dest = "";
+      for (const folder of await callerBuddy.listPlaylistFolders()) {
+        if (source && (await isSameDirectory(folder.handle, source))) continue;
+        if (current && (await isSameDirectory(folder.handle, current))) dest = folder.relPath;
+        folders.push(folder);
+      }
+      if (this.moveAllSourceName !== sourceName) return;
+      this.moveAllFolders = folders;
+      this.moveAllDestRelPath = dest;
+    } catch (err) {
+      log.warn("playlist-editor: could not list folders for move:", err);
+      if (this.moveAllSourceName === sourceName) this.moveAllFolders = [];
+    } finally {
+      if (this.moveAllSourceName === sourceName) this.moveAllFoldersLoading = false;
+    }
+  }
+
+  private cancelMoveAll() {
+    if (this.moveAllInProgress) return;
+    this.moveAllSourceName = null;
+    this.moveAllFolders = [];
+  }
+
+  private async submitMoveAll(e?: Event) {
+    e?.preventDefault();
+    const name = this.moveAllSourceName;
+    const parent = this.currentHandle;
+    const dest = this.moveAllFolders.find((f) => f.relPath === this.moveAllDestRelPath);
+    if (!name || !parent || !dest || this.moveAllInProgress) return;
+    this.moveAllInProgress = true;
+    try {
+      const source = await parent.getDirectoryHandle(name);
+      const { moved, skipped, failed } = await callerBuddy.moveAllSongsInFolder(
+        source,
+        dest.handle,
+      );
+      this.moveAllSourceName = null;
+      this.moveAllFolders = [];
+      const destLabel = this.renameFolderLabel(dest);
+      const problems: string[] = [];
+      if (skipped.length > 0) {
+        problems.push(
+          `Skipped because ${destLabel} already has a file with the same name: ${skipped.join(", ")}.`,
+        );
+      }
+      if (failed.length > 0) problems.push(`Could not move: ${failed.join(", ")}.`);
+      if (problems.length > 0 || moved.length === 0) {
+        this.alertMessage = [
+          moved.length === 0 && problems.length === 0
+            ? `There were no songs in ${name} to move.`
+            : `Moved ${moved.length} song${moved.length === 1 ? "" : "s"} to ${destLabel}.`,
+          ...problems,
+        ].join(" ");
+      }
+    } catch (err) {
+      log.error(`Failed to move songs from "${name}":`, err);
+      this.alertMessage =
+        err instanceof Error
+          ? err.message
+          : "Could not move the songs. Check folder permissions and try again.";
+    } finally {
+      this.moveAllInProgress = false;
+    }
+  }
+
+  private renderMoveAllDialog() {
+    const name = this.moveAllSourceName;
+    if (!name) return nothing;
+
+    return html`
+      <div
+        class="rename-dialog-overlay cb-modal-overlay"
+        @click=${(e: MouseEvent) => {
+          if (e.target !== e.currentTarget) return;
+          this.cancelMoveAll();
+        }}
+      >
+        <div
+          class="rename-dialog-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="move-all-title"
+          @click=${(e: Event) => e.stopPropagation()}
+        >
+          <h2 id="move-all-title" class="rename-dialog-title">Move all songs</h2>
+          <p class="rename-dialog-body">
+            Move every song directly in <strong>${name}</strong> (not in its
+            subfolders) to the folder below. File names and song information
+            (rank, play history, loop points…) are kept. Songs whose file name
+            already exists in the target folder are skipped.
+          </p>
+          <form class="rename-dialog-form" @submit=${(e: Event) => void this.submitMoveAll(e)}>
+            <label class="rename-field">
+              <span>Target folder</span>
+              <select
+                name="folder"
+                .value=${this.moveAllDestRelPath}
+                ?disabled=${this.moveAllInProgress || this.moveAllFoldersLoading}
+                @change=${(e: Event) => {
+                  this.moveAllDestRelPath = (e.target as HTMLSelectElement).value;
+                }}
+              >
+                ${this.moveAllFoldersLoading
+                  ? html`<option value=${this.moveAllDestRelPath}>Loading folders…</option>`
+                  : this.moveAllFolders.map(
+                      (folder) => html`
+                        <option
+                          value=${folder.relPath}
+                          ?selected=${folder.relPath === this.moveAllDestRelPath}
+                        >
+                          ${this.renameFolderLabel(folder)}
+                        </option>
+                      `,
+                    )}
+              </select>
+            </label>
+            <div class="rename-dialog-actions">
+              <button
+                type="submit"
+                class="rename-dialog-primary"
+                ?disabled=${this.moveAllInProgress || this.moveAllFoldersLoading ||
+                  this.moveAllFolders.length === 0}
+              >
+                ${this.moveAllInProgress ? "Moving…" : "Move songs"}
+              </button>
+              <button
+                type="button"
+                class="rename-dialog-secondary"
+                ?disabled=${this.moveAllInProgress}
+                @click=${() => this.cancelMoveAll()}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     `;

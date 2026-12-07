@@ -20,7 +20,7 @@ import { test, expect, type Page } from "@playwright/test";
  *
  * Audio files are 1-second sine-wave WAVs generated on the fly.
  */
-function setupMockFileSystem(opts?: { missingAudio?: boolean }) {
+function setupMockFileSystem(opts?: { missingAudio?: boolean; withSubfolders?: boolean }) {
   function generateWav(durationSec: number, freq: number): ArrayBuffer {
     const sampleRate = 44100;
     const numSamples = Math.floor(durationSec * sampleRate);
@@ -116,11 +116,14 @@ Swing and promenade\\
     };
   }
 
+  type MockDir = any;
+
   function createMockDirHandle(
     dirName: string,
     fileMap: Map<string, ArrayBuffer | string>,
+    subdirs = new Map<string, MockDir>(),
   ) {
-    return {
+    const dir = {
       name: dirName,
       kind: "directory" as const,
 
@@ -138,6 +141,9 @@ Swing and promenade\\
         for (const [name] of fileMap) {
           yield { name, kind: "file" as const };
         }
+        for (const [name] of subdirs) {
+          yield { name, kind: "directory" as const };
+        }
       },
 
       async getFileHandle(
@@ -153,13 +159,53 @@ Swing and promenade\\
         );
       },
 
-      async getDirectoryHandle(_name: string) {
-        throw new DOMException("Not found", "NotFoundError");
+      async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+        let sub = subdirs.get(name);
+        if (!sub && options?.create) {
+          sub = createMockDirHandle(name, new Map());
+          subdirs.set(name, sub);
+        }
+        if (!sub) throw new DOMException("Not found", "NotFoundError");
+        return sub;
+      },
+
+      async removeEntry(name: string, options?: { recursive?: boolean }) {
+        if (fileMap.delete(name)) return;
+        const sub = subdirs.get(name);
+        if (!sub) throw new DOMException("Not found", "NotFoundError");
+        if (!options?.recursive && (await sub.values().next()).done === false) {
+          throw new DOMException("Not empty", "InvalidModificationError");
+        }
+        subdirs.delete(name);
+      },
+
+      async resolve(other: unknown): Promise<string[] | null> {
+        if (other === dir) return [];
+        for (const [name, sub] of subdirs) {
+          const inner = await sub.resolve(other);
+          if (inner) return [name, ...inner];
+        }
+        return null;
       },
     };
+    return dir;
   }
 
-  const mockHandle = createMockDirHandle("TestFolder", files);
+  const rootSubdirs = new Map<string, MockDir>();
+  if (opts?.withSubfolders) {
+    const deepFiles = new Map<string, ArrayBuffer | string>();
+    deepFiles.set("DEP 1 - Deep Song.wav", generateWav(1, 300));
+    const oldFiles = new Map<string, ArrayBuffer | string>();
+    oldFiles.set("OLD 1 - Moved Song.wav", generateWav(1, 350));
+    oldFiles.set("OLD 1 - Moved Song.md", lyricsMd);
+    // Same name as a root song, so Move all songs must skip it.
+    oldFiles.set("RYL 202 - Mountain Morning.wav", generateWav(1, 360));
+    rootSubdirs.set(
+      "Old",
+      createMockDirHandle("Old", oldFiles, new Map([["Deep", createMockDirHandle("Deep", deepFiles)]])),
+    );
+  }
+  const mockHandle = createMockDirHandle("TestFolder", files, rootSubdirs);
 
   const importFiles = new Map<string, ArrayBuffer | string>();
   importFiles.set("C4 100 - Import Test.wav", generateWav(1, 392));
@@ -169,6 +215,7 @@ Swing and promenade\\
 _(C4 100)_
 `,
   );
+  importFiles.set("Cover.jpg", "not an image");
   const importHandle = createMockDirHandle("ImportTestFolder", importFiles);
 
   (window as any).showDirectoryPicker = (options?: { id?: string }) => {
@@ -257,7 +304,10 @@ function setupEmptyMockFileSystem() {
 // Test helpers
 // ---------------------------------------------------------------------------
 
-async function setupPage(page: Page, opts?: { missingAudio?: boolean }) {
+async function setupPage(
+  page: Page,
+  opts?: { missingAudio?: boolean; withSubfolders?: boolean },
+) {
   await page.addInitScript(setupMockFileSystem, opts ?? {});
   await page.goto("/");
 }
@@ -268,8 +318,8 @@ async function setupEmptyFolderPage(page: Page) {
 }
 
 /** Navigate from welcome screen through folder selection to the editor. */
-async function goToEditor(page: Page) {
-  await setupPage(page);
+async function goToEditor(page: Page, opts?: { withSubfolders?: boolean }) {
+  await setupPage(page, opts);
   await page
     .locator("welcome-view")
     .getByRole("button", { name: "Open CallerBuddySongs" })
@@ -651,5 +701,91 @@ test.describe("CallerBuddy basic flow", () => {
 
     await onboard.getByRole("button", { name: "Cancel" }).click();
     await expect(onboard).not.toBeVisible();
+  });
+
+  test("folder menu moves all songs (non-recursively), skipping name clashes", async ({
+    page,
+  }) => {
+    await goToEditor(page, { withSubfolders: true });
+    const editor = page.locator("playlist-editor");
+    const songRows = editor.locator("table.song-table tbody tr");
+
+    await editor.getByRole("button", { name: "More actions for folder Old" }).click();
+    await editor.getByRole("menuitem", { name: "Move all songs…" }).click();
+    const dialog = editor.getByRole("dialog", { name: "Move all songs" });
+    await expect(dialog.getByRole("combobox")).toHaveValue("");
+    await expect(dialog.getByRole("option")).toHaveText(["TestFolder", "Old/Deep"]);
+    await dialog.getByRole("button", { name: "Move songs" }).click();
+
+    await expect(page.getByText("Moved 1 song to TestFolder.")).toBeVisible();
+    await expect(page.getByText("RYL 202 - Mountain Morning.wav")).toBeVisible();
+    await page.getByRole("button", { name: "OK" }).click();
+    await expect(songRows.filter({ hasText: "Moved Song" })).toHaveCount(1);
+    await expect(songRows.filter({ hasText: "Deep Song" })).toHaveCount(0);
+  });
+
+  test("folder menu deletes a folder after confirmation", async ({ page }) => {
+    await goToEditor(page, { withSubfolders: true });
+    const editor = page.locator("playlist-editor");
+    const folderRow = editor.locator("tr.folder-row").filter({ hasText: "Old" });
+    await expect(folderRow).toHaveCount(1);
+
+    await editor.getByRole("button", { name: "More actions for folder Old" }).click();
+    await editor.getByRole("menuitem", { name: "Delete folder…" }).click();
+    const dialog = editor.getByRole("dialog", { name: "Delete folder?" });
+    await expect(dialog).toContainText("3 songs");
+    await expect(dialog).toContainText("4 files in total, including 1 subfolder");
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(folderRow).toHaveCount(1);
+
+    await editor.getByRole("button", { name: "More actions for folder Old" }).click();
+    await editor.getByRole("menuitem", { name: "Delete folder…" }).click();
+    await dialog.getByRole("button", { name: "Delete folder" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(folderRow).toHaveCount(0);
+  });
+
+  test("bulk imports a folder of songs", async ({ page }) => {
+    await goToEditor(page);
+
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("menuitem", { name: /Bulk Import/ }).click();
+
+    const bulk = page.locator("bulk-import");
+    await expect(bulk).toBeVisible();
+    const music = "C4 100 - Import Test.wav";
+    await expect(bulk.getByRole("checkbox", { name: `Import ${music}` })).toBeChecked();
+    // "C4" is not a catalog label (2-5 letters), so the whole name becomes the title.
+    await expect(bulk.getByRole("textbox", { name: `Label for ${music}` })).toHaveValue("");
+    await expect(bulk.getByRole("textbox", { name: `Title for ${music}` })).toHaveValue(
+      "C4 100 - Import Test",
+    );
+    const type = bulk.getByRole("combobox", { name: `Type for ${music}` });
+    await expect(type).toHaveValue("singing");
+    await expect(bulk).toContainText("Lyrics from C4 100 - Import Test.md");
+
+    await type.selectOption("patter");
+    await expect(bulk).toContainText("C4 100 - Import Test.md will not be used");
+    await type.selectOption("singing");
+
+    const unused = bulk.locator("details.unused");
+    await expect(unused).toContainText("1 file was not used");
+    await expect(unused.getByText("Cover.jpg")).not.toBeVisible();
+    await unused.locator("summary").click();
+    await expect(unused.getByText("Cover.jpg")).toBeVisible();
+
+    const target = bulk.getByRole("textbox", { name: /Target folder/ });
+    await target.fill("../x");
+    await expect(bulk).toContainText("That folder name is not allowed");
+    await expect(bulk.getByRole("button", { name: "Import", exact: true })).toBeDisabled();
+    await target.fill("");
+
+    await bulk.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(bulk).not.toBeVisible();
+    await expect(
+      page.locator("playlist-editor").locator("table.song-table tbody tr").filter({ hasText: "Import Test" }),
+    ).toHaveCount(1);
   });
 });

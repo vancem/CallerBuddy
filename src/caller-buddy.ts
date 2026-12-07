@@ -107,6 +107,13 @@ import {
   analyzeZipForOnboarding,
   type OnboardingProposal,
 } from "./services/song-onboarding.js";
+import {
+  analyzeBulkImportFolder,
+  bulkDestNames,
+  bulkLyricsMarkdown,
+  parseTargetSubfolder,
+  type BulkImportRow,
+} from "./services/bulk-import.js";
 
 const SETTINGS_JSON = "CallerBuddySettings.json";
 
@@ -983,6 +990,8 @@ export class CallerBuddy {
    *
    * Preserves all other metadata (rank, play history, loop points, etc.).
    *
+   * @param opts.keepFilename  Move only: keep the current file names and label/title.
+   * @param opts.silent  Skip the SONG_UPDATED event (caller emits once for a batch).
    * @returns `{ ok: true }` on success, or `{ ok: false, conflictName }` when
    *   another file already uses the target name (dialog should ask again).
    */
@@ -991,6 +1000,7 @@ export class CallerBuddy {
     newLabel: string,
     newTitle: string,
     destDir?: FileSystemDirectoryHandle | null,
+    opts?: { keepFilename?: boolean; silent?: boolean },
   ): Promise<{ ok: true } | { ok: false; conflictName: string }> {
     const sourceDir = song.dirHandle ?? this.state.rootHandle;
     if (!sourceDir) {
@@ -1010,17 +1020,16 @@ export class CallerBuddy {
       }
     }
 
-    const label = sanitizeFilenamePart(newLabel);
-    const title = sanitizeFilenamePart(newTitle);
+    const keep = !!opts?.keepFilename;
+    const label = keep ? song.label : sanitizeFilenamePart(newLabel);
+    const title = keep ? song.title : sanitizeFilenamePart(newTitle);
     if (!label && !title) {
       throw new Error("Enter a label and/or title for the new filename.");
     }
 
-    const newMusicFile = musicFilenameFromParts(
-      label,
-      title,
-      extensionOf(song.musicFile) || ".mp3",
-    );
+    const newMusicFile = keep
+      ? song.musicFile
+      : musicFilenameFromParts(label, title, extensionOf(song.musicFile) || ".mp3");
     const oldMusicFile = song.musicFile;
     const sameMusicName =
       !moving && oldMusicFile.toLowerCase() === newMusicFile.toLowerCase();
@@ -1166,8 +1175,98 @@ export class CallerBuddy {
     song.playlistRelPath = updated.playlistRelPath;
     song.dirHandle = updated.dirHandle;
 
-    this.state.emit(StateEvents.SONG_UPDATED);
+    if (!opts?.silent) this.state.emit(StateEvents.SONG_UPDATED);
     return { ok: true };
+  }
+
+  /**
+   * Move every song directly in `sourceDir` (not its subfolders) to `destDir`,
+   * keeping file names and song metadata. Songs whose files already exist in
+   * `destDir` are skipped.
+   */
+  async moveAllSongsInFolder(
+    sourceDir: FileSystemDirectoryHandle,
+    destDir: FileSystemDirectoryHandle,
+  ): Promise<{ moved: string[]; skipped: string[]; failed: string[] }> {
+    assertWritesAllowed();
+    const result = { moved: [] as string[], skipped: [] as string[], failed: [] as string[] };
+    if (await isSameDirectory(sourceDir, destDir)) return result;
+
+    const songs = await loadAndMergeSongs(sourceDir);
+    log.info(`moveAllSongsInFolder: ${songs.length} songs "${sourceDir.name}" → "${destDir.name}"`);
+    for (const song of songs) {
+      song.dirHandle = sourceDir;
+      try {
+        const r = await this.renameSong(song, song.label, song.title, destDir, {
+          keepFilename: true,
+          silent: true,
+        });
+        (r.ok ? result.moved : result.skipped).push(song.musicFile);
+      } catch (err) {
+        log.warn(`moveAllSongsInFolder: "${song.musicFile}" failed:`, err);
+        result.failed.push(song.musicFile);
+      }
+    }
+    this.state.emit(StateEvents.SONG_UPDATED);
+    log.info(
+      `moveAllSongsInFolder: moved=${result.moved.length} skipped=${result.skipped.length} ` +
+        `failed=${result.failed.length}`,
+    );
+    return result;
+  }
+
+  /** Counts of what lives in a folder, at any depth (for the delete confirmation). */
+  async summarizeFolder(
+    dir: FileSystemDirectoryHandle,
+  ): Promise<{ songs: number; subfolders: number; files: number }> {
+    const sum = { songs: 0, subfolders: 0, files: 0 };
+    for (const entry of await listDirectory(dir)) {
+      if (entry.kind === "directory") {
+        sum.subfolders++;
+        const inner = await this.summarizeFolder(await dir.getDirectoryHandle(entry.name));
+        sum.songs += inner.songs;
+        sum.subfolders += inner.subfolders;
+        sum.files += inner.files;
+      } else {
+        sum.files++;
+        if (isMusicFile(entry.name)) sum.songs++;
+      }
+    }
+    return sum;
+  }
+
+  /**
+   * Permanently delete a subfolder of `parent` and everything in it. Closes
+   * editor tabs and the player for anything inside it, and drops its songs
+   * from the playlist.
+   */
+  async deletePlaylistSubfolder(parent: FileSystemDirectoryHandle, name: string): Promise<void> {
+    assertWritesAllowed();
+    if (!(await ensurePermission(parent))) {
+      throw new Error("Write permission is required to delete a folder.");
+    }
+    const folder = await parent.getDirectoryHandle(name);
+
+    for (const tab of [...this.state.tabs]) {
+      if (tab.type !== TabType.PlaylistEditor) continue;
+      const handle = (tab.data as { dirHandle?: FileSystemDirectoryHandle } | undefined)?.dirHandle;
+      if (handle && (await isInsideFolder(folder, handle))) {
+        this.state.closeTab(tab.id, { force: true });
+      }
+    }
+    const current = this.state.currentSong;
+    if (current?.dirHandle && (await isInsideFolder(folder, current.dirHandle))) {
+      await this.finalizeSongPlayClose();
+    }
+
+    const root = this.state.rootHandle;
+    const segments = root ? await root.resolve(folder).catch(() => null) : null;
+    if (segments && segments.length > 0) {
+      this.state.removePlaylistEntriesUnderFolder(segments.map(decodePathSegment).join("/"));
+    }
+
+    await parent.removeEntry(name, { recursive: true });
+    log.info(`deletePlaylistSubfolder: deleted "${name}" from "${parent.name}"`);
   }
 
   /** CallerBuddyRoot and every nested folder, for the rename/move folder picker. */
@@ -1764,6 +1863,136 @@ export class CallerBuddy {
     if (!this.onboardingSource) throw new Error("No onboarding source loaded");
     return this.onboardingSource.readBinary(path);
   }
+
+  // -----------------------------------------------------------------------
+  // Bulk import (many songs from one folder)
+  // -----------------------------------------------------------------------
+
+  /** Source folder and the playlist editor folder it imports into. */
+  private bulkImportSource: {
+    sourceDir: FileSystemDirectoryHandle;
+    baseDir: FileSystemDirectoryHandle;
+  } | null = null;
+
+  /** Pair music and lyrics files in the top level of a folder and open the Bulk Import tab. */
+  async openBulkImport(sourceDir: FileSystemDirectoryHandle): Promise<void> {
+    const baseDir = this.resolveImportTargetDir();
+    if (!baseDir) {
+      log.error("openBulkImport: import requires an active playlist editor");
+      return;
+    }
+    const destFolderName = await this.importTargetFolderLabel(baseDir);
+    const fileNames = (await listDirectory(sourceDir))
+      .filter((e) => e.kind === "file")
+      .map((e) => e.name);
+    const { rows, unused } = analyzeBulkImportFolder(fileNames);
+    log.info(
+      `openBulkImport: "${sourceDir.name}" has ${fileNames.length} files, ` +
+        `${rows.length} songs, ${unused.length} unused; dest="${destFolderName}"`,
+    );
+    this.bulkImportSource = { sourceDir, baseDir };
+    this.state.openSingletonTab(TabType.BulkImport, `Bulk Import: ${sourceDir.name}`, true, {
+      sourceName: sourceDir.name,
+      destFolderName,
+      rows,
+      unused,
+      targetFolder: "",
+    } satisfies BulkImportTabData);
+  }
+
+  /**
+   * Lower-cased names of files already in the bulk import target folder.
+   * Empty when the folder does not exist yet.
+   */
+  async bulkImportExistingNames(targetFolder: string): Promise<Set<string>> {
+    const names = new Set<string>();
+    const segments = parseTargetSubfolder(targetFolder);
+    const base = this.bulkImportSource?.baseDir;
+    if (!base || !segments) return names;
+    let dir = base;
+    try {
+      for (const seg of segments) dir = await dir.getDirectoryHandle(seg);
+      for (const e of await listDirectory(dir)) {
+        if (e.kind === "file") names.add(e.name.toLowerCase());
+      }
+    } catch {
+      // Target folder does not exist yet; nothing to collide with.
+    }
+    return names;
+  }
+
+  /**
+   * Copy the given rows into the target folder (created if needed), converting
+   * lyrics to Markdown. Keeps going past per-song failures and reports them.
+   */
+  async bulkImportSongs(
+    rows: BulkImportRow[],
+    targetFolder: string,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ imported: BulkImportRow[]; failed: { row: BulkImportRow; error: string }[] }> {
+    const source = this.bulkImportSource;
+    if (!source) throw new Error("No bulk import source loaded");
+    const segments = parseTargetSubfolder(targetFolder);
+    if (!segments) throw new Error(`"${targetFolder}" is not a valid folder name.`);
+    assertWritesAllowed();
+    if (!(await ensurePermission(source.baseDir))) {
+      throw new Error("Write permission is required to import songs.");
+    }
+
+    let dest = source.baseDir;
+    for (const seg of segments) dest = await dest.getDirectoryHandle(seg, { create: true });
+    log.info(`bulkImportSongs: importing ${rows.length} songs into "${segments.join("/") || dest.name}"`);
+
+    const imported: BulkImportRow[] = [];
+    const failed: { row: BulkImportRow; error: string }[] = [];
+    for (const [i, row] of rows.entries()) {
+      onProgress?.(i, rows.length);
+      try {
+        const names = bulkDestNames(row);
+        const music = await readBinaryFile(source.sourceDir, row.audioName);
+        await writeBinaryFile(dest, names.music, music);
+        if (names.lyrics) {
+          const lyricsBytes = row.lyricsName
+            ? await readBinaryFile(source.sourceDir, row.lyricsName)
+            : null;
+          const md = bulkLyricsMarkdown(row.lyricsName, lyricsBytes, row.label, row.title);
+          await writeTextFile(dest, names.lyrics, md);
+        }
+        imported.push(row);
+      } catch (err) {
+        log.warn(`bulkImportSongs: "${row.audioName}" failed:`, err);
+        failed.push({ row, error: formatUnknownError(err) });
+      }
+    }
+    onProgress?.(rows.length, rows.length);
+
+    try {
+      const merged = await loadAndMergeSongs(dest);
+      await this.syncPlaylistFilenamesFromFolder(dest, merged);
+    } catch (err) {
+      log.warn("bulkImportSongs: could not refresh song list:", err);
+    }
+    this.state.emit(StateEvents.SONGS_LOADED);
+    log.info(`bulkImportSongs: ${imported.length} imported, ${failed.length} failed`);
+    return { imported, failed };
+  }
+
+  /** Close the Bulk Import tab and forget its source folder. */
+  closeBulkImport(): void {
+    this.bulkImportSource = null;
+    this.state.closeTabByType(TabType.BulkImport);
+  }
+}
+
+/** Payload of the Bulk Import tab. The tab view edits it in place so edits survive remounts. */
+export interface BulkImportTabData {
+  sourceName: string;
+  /** CallerBuddyRoot-relative path of the playlist editor folder imports go under. */
+  destFolderName: string;
+  rows: BulkImportRow[];
+  unused: string[];
+  /** Subfolder of the editor folder to import into; "" is the editor folder itself. */
+  targetFolder: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1869,6 +2098,18 @@ async function resolveSubdir(
     dir = await dir.getDirectoryHandle(part);
   }
   return dir;
+}
+
+/** True when `handle` is `folder` itself or nested anywhere inside it. */
+async function isInsideFolder(
+  folder: FileSystemDirectoryHandle,
+  handle: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  try {
+    return (await folder.resolve(handle)) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /** Recursively list all file paths in a directory, relative to the root. */
