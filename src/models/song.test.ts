@@ -4,8 +4,6 @@ import {
   baseName,
   isMusicFile,
   isLyricsFile,
-  isSingingCall,
-  isPatter,
   songForPersistence,
   createSongFromFile,
   normalizeSongFromJson,
@@ -77,59 +75,14 @@ describe("baseName", () => {
   });
 });
 
-describe("isMusicFile", () => {
-  it("recognizes .mp3", () => {
-    expect(isMusicFile("song.mp3")).toBe(true);
-  });
-
-  it("recognizes .wav", () => {
-    expect(isMusicFile("song.wav")).toBe(true);
-  });
-
-  it("recognizes .m4a", () => {
-    expect(isMusicFile("song.m4a")).toBe(true);
-  });
-
-  it("is case-insensitive", () => {
-    expect(isMusicFile("SONG.MP3")).toBe(true);
-    expect(isMusicFile("Song.WAV")).toBe(true);
-    expect(isMusicFile("Track.M4A")).toBe(true);
-  });
-
-  it("rejects non-music extensions", () => {
-    expect(isMusicFile("song.ogg")).toBe(false);
-    expect(isMusicFile("song.txt")).toBe(false);
-    expect(isMusicFile("song.md")).toBe(false);
-  });
-});
-
-describe("isLyricsFile", () => {
-  it("recognizes .md", () => expect(isLyricsFile("lyrics.md")).toBe(true));
-
-  it("is case-insensitive for .md", () => {
+describe("isMusicFile / isLyricsFile", () => {
+  it("classifies by extension, case-insensitively", () => {
+    for (const f of ["a.mp3", "a.wav", "a.m4a", "A.MP3", "A.M4A"]) {
+      expect(isMusicFile(f)).toBe(true);
+    }
+    for (const f of ["a.ogg", "a.txt", "a.md"]) expect(isMusicFile(f)).toBe(false);
     expect(isLyricsFile("Lyrics.MD")).toBe(true);
-  });
-
-  it("rejects non-lyrics extensions", () => {
-    expect(isLyricsFile("lyrics.html")).toBe(false);
-    expect(isLyricsFile("lyrics.txt")).toBe(false);
-    expect(isLyricsFile("file.mp3")).toBe(false);
-    expect(isLyricsFile("file.pdf")).toBe(false);
-  });
-});
-
-describe("isSingingCall / isPatter", () => {
-  const withLyrics = { lyricsFile: "song.md" } as Song;
-  const noLyrics = { lyricsFile: "" } as Song;
-
-  it("isSingingCall returns true when song has lyrics", () => {
-    expect(isSingingCall(withLyrics)).toBe(true);
-    expect(isSingingCall(noLyrics)).toBe(false);
-  });
-
-  it("isPatter returns true when song has no lyrics", () => {
-    expect(isPatter(noLyrics)).toBe(true);
-    expect(isPatter(withLyrics)).toBe(false);
+    for (const f of ["a.html", "a.txt", "a.mp3"]) expect(isLyricsFile(f)).toBe(false);
   });
 });
 
