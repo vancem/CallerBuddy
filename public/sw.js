@@ -1,6 +1,6 @@
-/* built: 2026-12-06T06:27:16.069Z */
-const CACHE_NAME = "callerbuddy-v1.0.18-6df1502e-dirty";
-const PRECACHE_URLS = ["","index.html"];
+/* built: 2026-12-07T00:14:28.737Z */
+const CACHE_NAME = "callerbuddy-v1.0.19-0cbd1812-dirty";
+const PRECACHE_URLS = ["","index.html","reset.html"];
 
 /**
  * Do not skipWaiting() here. Taking over a live window and deleting the previous

@@ -52,7 +52,7 @@ function injectVersionPlugin() {
       generateSwJs(
         cacheName,
         buildTime,
-        ["", "index.html"],
+        ["", "index.html", "reset.html"],
         path.join(root, "public", "sw.js")
       );
     },
@@ -60,8 +60,10 @@ function injectVersionPlugin() {
     writeBundle(options, bundle) {
       // Production build: regenerate sw.js with the full asset list so every
       // JS/CSS bundle is available offline immediately after install.
-      const seen = new Set(["", "index.html"]);
-      const precacheUrls = ["", "index.html"];
+      // reset.html lives in public/, so it is not in `bundle`; list it explicitly
+      // so the recovery page also works offline.
+      const seen = new Set(["", "index.html", "reset.html"]);
+      const precacheUrls = ["", "index.html", "reset.html"];
       for (const fileName of Object.keys(bundle)) {
         if (seen.has(fileName)) continue;
         if (fileName === "sw.js" || fileName === "manifest.json") continue;

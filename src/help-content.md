@@ -942,10 +942,20 @@ on the ☰ menu.  That clears this device's saved state (playlist, window
 sizes, device name) and the remembered folder connection, then starts over.
 Nothing in your **CallerBuddySongs** folder is changed.
 
-Sometimes that reset cannot finish.  The usual cause is a saved folder
+If CallerBuddy will not start at all (blank page, or a yellow bar saying
+it did not finish starting), or the menu Reset does not work, open the
+reset page directly:
+
+[https://vancem.github.io/CallerBuddy/reset.html](https://vancem.github.io/CallerBuddy/reset.html)
+
+It is a tiny separate page that does the same reset without needing
+CallerBuddy itself to work.  It is worth bookmarking.
+
+Sometimes even that reset cannot finish.  The usual cause is a saved folder
 connection that the browser never answers (the folder was moved, or a cloud
-drive is stuck).  When that happens you can reset CallerBuddy from the
-browser itself, without using CallerBuddy at all, and start clean.
+drive is stuck), or another CallerBuddy window holding on to its data.
+When that happens you can reset CallerBuddy from the browser itself,
+without using CallerBuddy at all, and start clean.
 
 This procedure does **not** touch anything in your **CallerBuddySongs**
 folder.  Music, lyrics, **CallerBuddySongs.json**, **CallerBuddySettings.json**,

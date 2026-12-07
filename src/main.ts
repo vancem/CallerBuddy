@@ -159,6 +159,8 @@ logEnv("startup");
 installEnvListeners();
 
 void callerBuddy.init().then(() => {
+  // Read by the startup watchdog in index.html.
+  (window as unknown as { __cbStarted?: boolean }).__cbStarted = true;
   applyHelpDeepLink();
   window.addEventListener("hashchange", () => applyHelpDeepLink());
 });

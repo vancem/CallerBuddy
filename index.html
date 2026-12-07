@@ -33,6 +33,32 @@
     />
 
     <link rel="stylesheet" href="/src/index.css" />
+    <!--
+      Startup watchdog. Plain classic script so it runs even if the app bundle
+      fails to load. main.ts sets window.__cbStarted once init finishes; the
+      delay must exceed the startup timeouts in caller-buddy.ts (~23s).
+    -->
+    <script>
+      setTimeout(function () {
+        if (window.__cbStarted) return;
+        var bar = document.createElement("div");
+        bar.setAttribute("role", "alert");
+        bar.style.cssText =
+          "position:fixed;left:0;right:0;top:0;z-index:2147483647;padding:12px 16px;" +
+          "background:#fff3cd;color:#222;border-bottom:2px solid #c99a00;" +
+          "font:16px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:12px;align-items:center";
+        var btn = "padding:6px 14px;font:inherit;border:1px solid #888;border-radius:4px;" +
+          "background:#fff;color:#222;text-decoration:none;cursor:pointer";
+        bar.innerHTML =
+          '<span style="flex:1 1 16rem">CallerBuddy did not finish starting.</span>' +
+          '<button type="button" style="' + btn + '">Reload</button>' +
+          '<a href="reset.html" style="' + btn + '">Reset CallerBuddy</a>';
+        bar.querySelector("button").onclick = function () {
+          location.reload();
+        };
+        document.body.appendChild(bar);
+      }, 30000);
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>

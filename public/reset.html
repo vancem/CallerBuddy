@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Reset CallerBuddy</title>
+    <!--
+      Standalone recovery page. Keep it dependency-free plain JS so it still
+      works when the main app bundle cannot load. It must never open the saved
+      folder handle (that is what hangs when the browser loses track of it).
+      IndexedDB name must match IDB_NAME in src/services/file-system-service.ts.
+    -->
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 40rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        line-height: 1.5;
+      }
+      pre {
+        background: #f3f3f3;
+        padding: 0.75rem;
+        white-space: pre-wrap;
+        font-size: 0.9rem;
+      }
+      a.button {
+        display: inline-block;
+        padding: 0.6rem 1.2rem;
+        background: #1a73e8;
+        color: #fff;
+        text-decoration: none;
+        border-radius: 6px;
+        font-size: 1.05rem;
+      }
+      #done, #manual {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Reset CallerBuddy</h1>
+    <p>
+      This clears CallerBuddy's saved data in this browser (playlist, window
+      sizes, device name, and the remembered folder connection). Nothing in
+      your <strong>CallerBuddySongs</strong> folder is changed.
+    </p>
+    <pre id="log">Resetting…</pre>
+    <div id="manual">
+      <p>
+        <strong>The reset could not finish.</strong> Close every other
+        CallerBuddy window or tab and reload this page. If that does not help,
+        clear the site data from the browser: click (or tap) the icon to the
+        left of the address bar, choose <strong>Site settings</strong>, then
+        <strong>Delete data</strong> (Android: <strong>Clear &amp; reset</strong>).
+      </p>
+    </div>
+    <div id="done">
+      <p>
+        <strong>Done.</strong> Your song files were not touched. When
+        CallerBuddy starts, choose your existing
+        <strong>CallerBuddySongs</strong> folder again.
+      </p>
+      <p><a class="button" href="./">Start CallerBuddy</a></p>
+    </div>
+    <script>
+      (function () {
+        var STEP_MS = 2000;
+        var logEl = document.getElementById("log");
+        var lines = [];
+        function say(msg) {
+          lines.push(msg);
+          logEl.textContent = lines.join("\n");
+        }
+        function withTimeout(promise, label) {
+          return Promise.race([
+            promise,
+            new Promise(function (_, reject) {
+              setTimeout(function () {
+                reject(new Error(label + " timed out"));
+              }, STEP_MS);
+            }),
+          ]);
+        }
+        function step(label, fn) {
+          var p;
+          try {
+            p = Promise.resolve(fn());
+          } catch (err) {
+            p = Promise.reject(err);
+          }
+          return withTimeout(p, label).then(
+            function (detail) {
+              say("OK: " + label + (detail ? " (" + detail + ")" : ""));
+              return true;
+            },
+            function (err) {
+              say("FAILED: " + label + ": " + (err && err.message ? err.message : err));
+              return false;
+            }
+          );
+        }
+
+        function clearServiceWorkers() {
+          if (!("serviceWorker" in navigator)) return "none";
+          return navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(
+              regs.map(function (r) {
+                return r.unregister();
+              })
+            ).then(function () {
+              return regs.length + " removed";
+            });
+          });
+        }
+        function clearCaches() {
+          if (!("caches" in window)) return "none";
+          return caches.keys().then(function (keys) {
+            return Promise.all(
+              keys.map(function (k) {
+                return caches.delete(k);
+              })
+            ).then(function () {
+              return keys.length + " removed";
+            });
+          });
+        }
+        function clearStorage() {
+          localStorage.clear();
+          sessionStorage.clear();
+        }
+        function deleteDatabase() {
+          return new Promise(function (resolve, reject) {
+            var req = indexedDB.deleteDatabase("callerbuddy");
+            req.onsuccess = function () {
+              resolve();
+            };
+            req.onerror = function () {
+              reject(req.error || new Error("delete failed"));
+            };
+            req.onblocked = function () {
+              say("Waiting: another CallerBuddy window is open; close it.");
+            };
+          });
+        }
+
+        step("service workers", clearServiceWorkers)
+          .then(function () {
+            return step("caches", clearCaches);
+          })
+          .then(function () {
+            return step("local storage", clearStorage);
+          })
+          .then(function () {
+            return step("saved folder connection (IndexedDB)", deleteDatabase);
+          })
+          .then(function (dbOk) {
+            document.getElementById(dbOk ? "done" : "manual").style.display = "block";
+          });
+      })();
+    </script>
+  </body>
+</html>

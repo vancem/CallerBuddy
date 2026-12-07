@@ -12,6 +12,10 @@ but redesigned from scratch as a modern, cross-platform PWA.
 
 To learn about **using** CallerBuddy, open the app above and read the 
 [CallerBuddy help](https://vancem.github.io/CallerBuddy/#help/welcome-to-callerbuddy). 
+If CallerBuddy will not start, open
+[https://vancem.github.io/CallerBuddy/reset.html](https://vancem.github.io/CallerBuddy/reset.html)
+to reset it (your song files are not touched).
+
 The rest of this file README is about how to BUILD or MODIFY CallerBuddy itself.  
 
 If you want to know more about Square Dance Calling see 
