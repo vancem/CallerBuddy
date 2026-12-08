@@ -152,6 +152,43 @@ If you Reset by mistake, 'Undo' (Ctrl+Z) restores the playlist.
 
 When you are happy with your playlist, click the **Play playlist** button (or type &lt;Enter&gt;).
 
+### Saving and Restoring Playlists
+
+You can save the current playlist to a file and bring it back later.  This is
+handy for reusing a dance you have planned (e.g. the club's Christmas dance),
+or for planning several dances ahead of time.  The two small icons
+in the **Editing Playlist** heading do this:
+
+* **Save** (the disk icon) asks for a name and saves the playlist.  The name
+  starts out as **Dance.MM-DD** using today's month and day (e.g. Dance.12-08),
+  but you can type any name you like.  A name does not need an extension (like .txt),
+  but it can have one.  If a playlist with that name already exists, CallerBuddy asks
+  before replacing it.  Save is grayed out when the playlist is empty or when this
+  device is [read-only](#read-write-and-read-only-devices).
+* **Restore** (the folder icon) lists your saved playlists, newest first.  Pick one
+  and click **Restore** (or double-click it, or press Enter) and it replaces the current
+  playlist.  If you replaced a playlist by mistake, **Undo** (Ctrl+Z) brings back the
+  one you had, as long as you have not changed the restored one yet.  The × beside a saved
+  playlist deletes it (after asking).
+
+Saved playlists are kept in a folder called **playlists** inside your
+**CallerBuddySongs** folder.  CallerBuddy creates it the first time you save a
+playlist, and does not show it in the song list.  Because the folder is with your
+songs, every device that uses that **CallerBuddySongs** folder sees the same saved
+playlists (read-only devices can restore them, but not save or delete them).
+
+Each saved playlist is a plain text file with one line per song.  Each line is the
+path of the song's music file inside **CallerBuddySongs**, for example:
+
+```
+patter/Bad Moon Rising.mp3
+Singing/RYL 607 - Country Roads.mp3
+```
+
+You can look at or edit these files with any text editor.  If a song in a saved
+playlist was later deleted, moved, or renamed, Restore skips it and tells you which
+songs it could not find.
+
 ## Now Playing
 
 A completed playlist moves on to the 'Now Playing' page.  This page represents 
@@ -985,6 +1022,10 @@ However CallerBuddy also has to store a few more pieces of information
     line is the music file's path and the date-time it was played.  See
     [Song History](#song-history).  This file is **not** deleted when
     CallerBuddy resets.
+ 6. **Saved Playlists** - Playlists you save are text files in a **playlists**
+    folder inside the CallerBuddySongs folder, one song path per line.  See
+    [Saving and Restoring Playlists](#saving-and-restoring-playlists).  These
+    files are **not** deleted when CallerBuddy resets.
 
   That is the complete summary of the data that CallerBuddy manages.
   Note that if the **CallerBuddySongs.json** is not present

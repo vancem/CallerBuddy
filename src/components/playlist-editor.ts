@@ -55,6 +55,12 @@ import { songMatchesTextFilter } from "../utils/song-text-filter.js";
 import { formatUnknownError } from "../utils/format.js";
 import { openHelpSection } from "../utils/ui-help.js";
 import { renderAlertDialog } from "../utils/ui-alert.js";
+import { isPlaylistsFolderPath } from "../utils/playlist-file.js";
+import "./playlist-file-dialog.js";
+import type {
+  PlaylistFileDialogCloseDetail,
+  PlaylistFileDialogMode,
+} from "./playlist-file-dialog.js";
 import {
   HostLayoutResizeController,
   isHostPortraitLayout,
@@ -66,6 +72,21 @@ type SortKey = PlaylistEditorSortKey;
 
 /** Inline spreadsheet-style edit for Categories / Rank table cells. */
 type EditingCell = { key: string; field: "categories" | "rank"; draft: string };
+
+/** Floppy disk, for "Save playlist". */
+const SAVE_ICON = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+  <path d="M7 3v5h8V3" />
+  <rect x="7" y="13" width="10" height="8" rx="1" />
+</svg>`;
+
+/** Open folder, for "Restore playlist". */
+const OPEN_ICON = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M3 19V5a2 2 0 0 1 2-2h4l2 3h7a2 2 0 0 1 2 2v2" />
+  <path d="M3 19l3-8h16l-3 8z" />
+</svg>`;
 
 /** Discriminated union for the context menu target (song or folder). */
 type ContextTarget =
@@ -138,6 +159,9 @@ export class PlaylistEditor extends LitElement {
   @state() private createFolderName = "";
   @state() private createFolderError = "";
   @state() private createFolderInProgress = false;
+
+  /** Open save/restore playlist file dialog (null when closed). */
+  @state() private playlistFileDialog: PlaylistFileDialogMode | null = null;
 
   /** One-time hint shown the first time this (root) editor renders after demo songs were added. */
   @state() private showGettingStartedHint = false;
@@ -286,9 +310,16 @@ export class PlaylistEditor extends LitElement {
     if (this.pendingSongTableFocus) {
       this.requestUpdate();
     }
+    // Save playlist is disabled on read-only devices.
+    if (callerBuddy.state.isWriter !== this.lastSeenIsWriter) {
+      this.lastSeenIsWriter = callerBuddy.state.isWriter;
+      this.requestUpdate();
+    }
 
     this.maybeClaimGettingStartedHint();
   };
+
+  private lastSeenIsWriter = callerBuddy.state.isWriter;
 
   /**
    * Only the CallerBuddyRoot editor (not closable) claims this hint — demo
@@ -333,6 +364,8 @@ export class PlaylistEditor extends LitElement {
 
   private onKeydown(e: KeyboardEvent) {
     if (this.tabId && callerBuddy.state.activeTabId !== this.tabId) return;
+    // The dialog handles its own keys.
+    if (this.playlistFileDialog) return;
 
     if (this.alertMessage) {
       if (e.key === "Enter" || e.key === "Escape") {
@@ -450,8 +483,7 @@ export class PlaylistEditor extends LitElement {
       isUndoShortcut &&
       !inTypingControl &&
       !this.loading &&
-      callerBuddy.state.playlist.length === 0 &&
-      callerBuddy.state.hasClearedPlaylistBackup()
+      this.canUndoPlaylist()
     ) {
       e.preventDefault();
       callerBuddy.state.restoreClearedPlaylist();
@@ -491,6 +523,7 @@ export class PlaylistEditor extends LitElement {
       callerBuddy.state.demoOfferPending ||
       this.showGettingStartedHint ||
       this.createFolderOpen ||
+      Boolean(this.playlistFileDialog) ||
       Boolean(this.renameSongTarget) ||
       Boolean(this.deleteConfirmSong) ||
       Boolean(this.deleteFolderTarget) ||
@@ -522,6 +555,21 @@ export class PlaylistEditor extends LitElement {
     }
     return songs[0];
   }
+
+  /** Undo after Reset (empty playlist) or after restoring a saved playlist over another. */
+  private canUndoPlaylist(): boolean {
+    const state = callerBuddy.state;
+    return (
+      (state.playlist.length === 0 && state.hasClearedPlaylistBackup()) ||
+      state.canUndoPlaylistReplace()
+    );
+  }
+
+  private onPlaylistFileDialogClose = (e: CustomEvent<PlaylistFileDialogCloseDetail>) => {
+    this.playlistFileDialog = null;
+    if (e.detail.message) this.alertMessage = e.detail.message;
+    this.pendingSongTableFocus = true;
+  };
 
   private onCloseEditorTab() {
     if (!this.editorClosable || !this.tabId) return;
@@ -574,10 +622,18 @@ export class PlaylistEditor extends LitElement {
     if (!handle || this.loading) return;
     try {
       const entries = await listDirectory(handle);
-      this.subfolders = entries.filter((e) => e.kind === "directory");
+      this.subfolders = this.songSubfolders(handle, entries);
     } catch (err) {
       log.warn(`playlist-editor: could not refresh folders for "${handle.name}":`, err);
     }
+  }
+
+  /** Folder rows for `handle`; the saved-playlists folder at CallerBuddyRoot is not a song folder. */
+  private songSubfolders(handle: FileSystemDirectoryHandle, entries: DirEntry[]): DirEntry[] {
+    const atRoot = handle === callerBuddy.state.rootHandle;
+    return entries.filter(
+      (e) => e.kind === "directory" && !(atRoot && isPlaylistsFolderPath(e.name)),
+    );
   }
 
   private async reloadCurrentFolderFromDisk() {
@@ -714,7 +770,7 @@ export class PlaylistEditor extends LitElement {
         const entries = await listDirectory(handle);
         const d1 = performance.now();
         if (seq !== this.folderLoadSeq) return;
-        this.subfolders = entries.filter((e) => e.kind === "directory");
+        this.subfolders = this.songSubfolders(handle, entries);
         log.info(
           `playlist-editor: listed folder entries (${entries.length}) in ${(d1 - d0).toFixed(1)}ms`,
         );
@@ -802,8 +858,9 @@ export class PlaylistEditor extends LitElement {
   render() {
     const songs = this.getFilteredSongs();
     const playlist = callerBuddy.state.playlist;
-    const canRestore =
-      playlist.length === 0 && callerBuddy.state.hasClearedPlaylistBackup();
+    const canRestore = this.canUndoPlaylist();
+    const readOnly = !callerBuddy.state.isWriter;
+    const hasRoot = Boolean(callerBuddy.state.rootHandle);
 
     const isPortrait = this.isEditorPortraitLayout();
     const playlistPanelStyle = isPortrait
@@ -816,11 +873,33 @@ export class PlaylistEditor extends LitElement {
         <aside class="playlist-panel" style="${playlistPanelStyle}">
           <div class="panel-heading">
             <h2>Editing Playlist</h2>
-            <button
-              class="ctx-help-btn"
-              title="Help for the whole Playlist Editor page"
-              @click=${() => openHelpSection("playlist-editor")}
-            >?</button>
+            <span class="panel-heading-tools">
+              <button
+                type="button"
+                class="icon-btn playlist-file-btn"
+                aria-label="Save playlist"
+                title=${readOnly
+                  ? "Save playlist: this device is read-only, so it cannot save files"
+                  : playlist.length === 0
+                    ? "Save playlist: add songs first"
+                    : "Save this playlist to a file in the playlists folder"}
+                ?disabled=${readOnly || !hasRoot || playlist.length === 0}
+                @click=${() => (this.playlistFileDialog = "save")}
+              >${SAVE_ICON}</button>
+              <button
+                type="button"
+                class="icon-btn playlist-file-btn"
+                aria-label="Restore playlist"
+                title="Restore a saved playlist (replaces this one; Undo brings it back)"
+                ?disabled=${!hasRoot}
+                @click=${() => (this.playlistFileDialog = "restore")}
+              >${OPEN_ICON}</button>
+              <button
+                class="ctx-help-btn"
+                title="Help for the whole Playlist Editor page"
+                @click=${() => openHelpSection("playlist-editor")}
+              >?</button>
+            </span>
           </div>
           ${playlist.length === 0
             ? html`<div
@@ -1180,6 +1259,12 @@ export class PlaylistEditor extends LitElement {
         ${this.renderMoveAllDialog()}
         ${this.renderRenameDialog()}
         ${this.renderCreateFolderDialog()}
+        ${this.playlistFileDialog
+          ? html`<playlist-file-dialog
+              .mode=${this.playlistFileDialog}
+              @close=${this.onPlaylistFileDialogClose}
+            ></playlist-file-dialog>`
+          : nothing}
         ${this.renderGettingStartedHint()}
         ${renderAlertDialog(this.alertMessage, () => {
           this.alertMessage = "";
@@ -2595,6 +2680,29 @@ export class PlaylistEditor extends LitElement {
       margin: 0;
       font-size: 1rem;
       font-weight: 600;
+    }
+
+    .panel-heading-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .playlist-file-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 4px;
+    }
+
+    .playlist-file-btn svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    .playlist-file-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+      background: none;
     }
 
     .playlist-body {

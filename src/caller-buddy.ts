@@ -102,6 +102,14 @@ import {
   normalizePlaylistRelPath,
   normalizePlaylistRelPaths,
 } from "./utils/playlist-path.js";
+import {
+  PLAYLISTS_FOLDER,
+  findPlaylistName,
+  isPlaylistsFolderPath,
+  parsePlaylistFile,
+  playlistFileNameError,
+  serializePlaylistFile,
+} from "./utils/playlist-file.js";
 import JSZip from "jszip";
 import {
   analyzeZipForOnboarding,
@@ -116,6 +124,12 @@ import {
 } from "./services/bulk-import.js";
 
 const SETTINGS_JSON = "CallerBuddySettings.json";
+
+/** A file in CallerBuddyRoot/playlists. `modified` is ms since epoch (0 if unknown). */
+export interface SavedPlaylistInfo {
+  name: string;
+  modified: number;
+}
 
 export class CallerBuddy {
   readonly state = new AppState();
@@ -825,44 +839,7 @@ export class CallerBuddy {
       return;
     }
 
-    // Map from full relative path (lowercase) → Song with dirHandle attached.
-    const songsByPath = new Map<string, Song>();
-    const foldersToLoad = new Set<string>();
-
-    for (const p of paths) {
-      const slashIdx = p.lastIndexOf("/");
-      foldersToLoad.add(slashIdx >= 0 ? p.substring(0, slashIdx) : "");
-    }
-
-    for (const folder of foldersToLoad) {
-      try {
-        const dirHandle = folder
-          ? await resolveSubdir(rootHandle, folder)
-          : rootHandle;
-        let songs = await loadSongsJson(dirHandle);
-        if (songs.length === 0) {
-          songs = await scanDirectory(dirHandle);
-        }
-        for (const s of songs) {
-          const fullPath = folder ? folder + "/" + s.musicFile : s.musicFile;
-          s.dirHandle = dirHandle;
-          songsByPath.set(fullPath.toLowerCase(), s);
-        }
-      } catch (err) {
-        log.warn(`restorePlaylist: could not load folder "${folder}":`, err);
-      }
-    }
-
-    const restored: Song[] = [];
-    for (const p of paths) {
-      const song = songsByPath.get(p.toLowerCase());
-      if (song) {
-        restored.push({ ...song, playlistRelPath: p });
-      } else {
-        log.warn(`restorePlaylist: song not found for path "${p}", skipping`);
-      }
-    }
-
+    const { songs: restored } = await loadPlaylistSongs(rootHandle, paths);
     if (restored.length > 0) {
       this.state.playlist = restored;
       this.state.hydratePlayedPlaylistFromPaths(playedPaths);
@@ -870,6 +847,110 @@ export class CallerBuddy {
     } else {
       this.state.clearPlaylist();
     }
+  }
+
+  // -----------------------------------------------------------------------
+  // Saved playlist files (CallerBuddyRoot/playlists)
+  // -----------------------------------------------------------------------
+
+  /** The playlists folder, or null when it does not exist yet. */
+  private async getPlaylistsDir(): Promise<FileSystemDirectoryHandle | null> {
+    const root = this.state.rootHandle;
+    if (!root) return null;
+    try {
+      return await root.getDirectoryHandle(PLAYLISTS_FOLDER);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "NotFoundError") return null;
+      if (err instanceof DOMException && err.name === "TypeMismatchError") return null;
+      throw err;
+    }
+  }
+
+  /** Saved playlists, newest first. Empty when the playlists folder does not exist. */
+  async listSavedPlaylists(): Promise<SavedPlaylistInfo[]> {
+    const dir = await this.getPlaylistsDir();
+    if (!dir) return [];
+    const result: SavedPlaylistInfo[] = [];
+    for (const entry of await listDirectory(dir)) {
+      if (entry.kind !== "file" || entry.name.startsWith(".")) continue;
+      const modified = await getFileLastModified(dir, entry.name);
+      result.push({ name: entry.name, modified: modified ?? 0 });
+    }
+    result.sort(
+      (a, b) =>
+        b.modified - a.modified ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+    return result;
+  }
+
+  /**
+   * Write the working playlist to playlists/`rawName`, creating the folder on
+   * first use and replacing any file with that name (the UI confirms first).
+   */
+  async savePlaylistToFile(rawName: string): Promise<{ name: string; count: number }> {
+    assertWritesAllowed();
+    const root = this.state.rootHandle;
+    if (!root) throw new Error("No CallerBuddySongs folder is open.");
+    const nameError = playlistFileNameError(rawName);
+    if (nameError) throw new Error(nameError);
+    if (!(await ensurePermission(root))) {
+      throw new Error("Write permission is required to save a playlist.");
+    }
+
+    const paths: string[] = [];
+    for (const song of this.state.playlist) {
+      await this.ensurePlaylistRelPathForSong(song);
+      paths.push(song.playlistRelPath!);
+    }
+
+    const dir = await root.getDirectoryHandle(PLAYLISTS_FOLDER, { create: true });
+    const existing = (await listDirectory(dir)).map((e) => e.name);
+    const name = findPlaylistName(existing, rawName) ?? rawName.trim();
+    await writeTextFile(dir, name, serializePlaylistFile(paths));
+    log.info(`savePlaylistToFile: saved "${name}" (${paths.length} song(s))`);
+    return { name, count: paths.length };
+  }
+
+  /**
+   * Replace the working playlist with a saved one. The old playlist is kept
+   * for Undo. Songs that no longer exist are skipped and listed in `missing`.
+   * Leaves the working playlist alone when none of the songs can be found.
+   */
+  async restorePlaylistFromFile(
+    name: string,
+  ): Promise<{ restored: number; missing: string[] }> {
+    const root = this.state.rootHandle;
+    const dir = await this.getPlaylistsDir();
+    if (!root || !dir) throw new Error("There are no saved playlists.");
+    const text = await readTextFile(dir, name);
+    const paths = normalizePlaylistRelPaths(parsePlaylistFile(text), root.name);
+    const { songs, missing } = await loadPlaylistSongs(root, paths);
+
+    const seen = new Set<string>();
+    const unique = songs.filter((s) => {
+      const key = s.playlistRelPath!.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (unique.length > 0) this.state.replacePlaylistWithBackup(unique);
+    log.info(
+      `restorePlaylistFromFile: "${name}" restored ${unique.length} of ${paths.length} ` +
+        `(${missing.length} missing)`,
+    );
+    return { restored: unique.length, missing };
+  }
+
+  async deleteSavedPlaylist(name: string): Promise<void> {
+    assertWritesAllowed();
+    const dir = await this.getPlaylistsDir();
+    if (!dir) return;
+    if (!(await ensurePermission(dir))) {
+      throw new Error("Write permission is required to delete a playlist.");
+    }
+    await deleteFile(dir, name);
+    log.info(`deleteSavedPlaylist: deleted "${name}"`);
   }
 
   // -----------------------------------------------------------------------
@@ -1269,11 +1350,12 @@ export class CallerBuddy {
     log.info(`deletePlaylistSubfolder: deleted "${name}" from "${parent.name}"`);
   }
 
-  /** CallerBuddyRoot and every nested folder, for the rename/move folder picker. */
+  /** CallerBuddyRoot and every nested song folder, for the rename/move folder picker. */
   async listPlaylistFolders(): Promise<FolderRef[]> {
     const root = this.state.rootHandle;
     if (!root) return [];
-    return listDirectoriesRecursive(root);
+    const folders = await listDirectoriesRecursive(root);
+    return folders.filter((f) => !isPlaylistsFolderPath(f.relPath));
   }
 
   /** Read the lyrics file for a song. Returns the HTML/MD text or empty string. */
@@ -2085,6 +2167,57 @@ async function logSongAudioLoadFailure(
   } catch (listErr) {
     log.warn(`Could not list directory "${dirHandle.name}" for diagnosis:`, listErr);
   }
+}
+
+/**
+ * Songs for CallerBuddyRoot-relative music paths, in order, with dirHandle and
+ * playlistRelPath set. Loads CallerBuddySongs.json (or scans) once per folder.
+ * Paths with no matching song are returned in `missing`.
+ */
+async function loadPlaylistSongs(
+  rootHandle: FileSystemDirectoryHandle,
+  paths: string[],
+): Promise<{ songs: Song[]; missing: string[] }> {
+  // Map from full relative path (lowercase) → Song with dirHandle attached.
+  const songsByPath = new Map<string, Song>();
+  const foldersToLoad = new Set<string>();
+
+  for (const p of paths) {
+    const slashIdx = p.lastIndexOf("/");
+    foldersToLoad.add(slashIdx >= 0 ? p.substring(0, slashIdx) : "");
+  }
+
+  for (const folder of foldersToLoad) {
+    try {
+      const dirHandle = folder
+        ? await resolveSubdir(rootHandle, folder)
+        : rootHandle;
+      let songs = await loadSongsJson(dirHandle);
+      if (songs.length === 0) {
+        songs = await scanDirectory(dirHandle);
+      }
+      for (const s of songs) {
+        const fullPath = folder ? folder + "/" + s.musicFile : s.musicFile;
+        s.dirHandle = dirHandle;
+        songsByPath.set(fullPath.toLowerCase(), s);
+      }
+    } catch (err) {
+      log.warn(`loadPlaylistSongs: could not load folder "${folder}":`, err);
+    }
+  }
+
+  const songs: Song[] = [];
+  const missing: string[] = [];
+  for (const p of paths) {
+    const song = songsByPath.get(p.toLowerCase());
+    if (song) {
+      songs.push({ ...song, playlistRelPath: p });
+    } else {
+      log.warn(`loadPlaylistSongs: song not found for path "${p}", skipping`);
+      missing.push(p);
+    }
+  }
+  return { songs, missing };
 }
 
 /** Walk a slash-separated relative path from a root directory handle. */

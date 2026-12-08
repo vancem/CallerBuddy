@@ -143,6 +143,11 @@ export class AppState extends EventTarget {
    */
   private clearedPlaylistBackup: Song[] = [];
   private clearedPlaylistPlayedPaths = new Set<string>();
+  /**
+   * Entry keys of the playlist produced by {@link replacePlaylistWithBackup}.
+   * Undo is offered while the playlist still matches them.
+   */
+  private replacedPlaylistKeys: string | null = null;
 
   // -- Mutation helpers (fire events) ---------------------------------------
 
@@ -356,14 +361,46 @@ export class AppState extends EventTarget {
     if (this.playlist.length === 0) return;
     this.clearedPlaylistBackup = [...this.playlist];
     this.clearedPlaylistPlayedPaths = new Set(this.playedSongPaths);
+    this.replacedPlaylistKeys = null;
     this.clearPlaylist();
   }
 
-  /** Restore the playlist saved by {@link clearPlaylistWithBackup}. */
+  /**
+   * Replace the playlist (e.g. from a saved playlist file) with no played marks.
+   * A non-empty current playlist is backed up so Undo can bring it back.
+   */
+  replacePlaylistWithBackup(songs: Song[]): void {
+    const backedUp = this.playlist.length > 0;
+    if (backedUp) {
+      this.clearedPlaylistBackup = [...this.playlist];
+      this.clearedPlaylistPlayedPaths = new Set(this.playedSongPaths);
+    }
+    this.playlist = [...songs];
+    this.playedSongPaths = new Set();
+    this.replacedPlaylistKeys =
+      backedUp && this.playlist.length > 0 ? this.playlistSignature() : null;
+    this.emit(StateEvents.PLAYLIST_CHANGED);
+  }
+
+  /** True when Undo should put back the playlist that {@link replacePlaylistWithBackup} replaced. */
+  canUndoPlaylistReplace(): boolean {
+    return (
+      this.replacedPlaylistKeys !== null &&
+      this.clearedPlaylistBackup.length > 0 &&
+      this.replacedPlaylistKeys === this.playlistSignature()
+    );
+  }
+
+  private playlistSignature(): string {
+    return this.playlist.map((s) => this.playlistEntryKey(s)).join("\n");
+  }
+
+  /** Restore the playlist saved by {@link clearPlaylistWithBackup} or {@link replacePlaylistWithBackup}. */
   restoreClearedPlaylist(): void {
     if (this.clearedPlaylistBackup.length === 0) return;
     this.playlist = [...this.clearedPlaylistBackup];
     this.playedSongPaths = new Set(this.clearedPlaylistPlayedPaths);
+    this.replacedPlaylistKeys = null;
     this.emit(StateEvents.PLAYLIST_CHANGED);
   }
 

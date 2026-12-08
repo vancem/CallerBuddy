@@ -232,6 +232,34 @@ describe("AppState", () => {
       state.clearPlaylistWithBackup();
       expect(state.hasClearedPlaylistBackup()).toBe(false);
     });
+
+    it("replacePlaylistWithBackup swaps the list, drops played marks, and Undo restores", () => {
+      const b = makeSong("b.mp3");
+      const c = makeSong("c.mp3");
+      state.addToPlaylist(a);
+      state.markSongPlayed(a);
+      state.replacePlaylistWithBackup([b, c]);
+      expect(state.playlist).toEqual([b, c]);
+      expect(state.getPlayedSongPaths().size).toBe(0);
+      expect(state.canUndoPlaylistReplace()).toBe(true);
+      state.restoreClearedPlaylist();
+      expect(state.playlist).toEqual([a]);
+      expect(state.isPlaylistEntryPlayed(a)).toBe(true);
+      expect(state.canUndoPlaylistReplace()).toBe(false);
+    });
+
+    it("canUndoPlaylistReplace turns off once the replaced list is edited", () => {
+      state.addToPlaylist(a);
+      state.replacePlaylistWithBackup([makeSong("b.mp3")]);
+      state.addToPlaylist(makeSong("c.mp3"));
+      expect(state.canUndoPlaylistReplace()).toBe(false);
+    });
+
+    it("replacePlaylistWithBackup on an empty playlist offers no Undo", () => {
+      state.replacePlaylistWithBackup([a]);
+      expect(state.playlist).toEqual([a]);
+      expect(state.canUndoPlaylistReplace()).toBe(false);
+    });
   });
 
   // -----------------------------------------------------------------------

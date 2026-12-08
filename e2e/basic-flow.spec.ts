@@ -747,6 +747,77 @@ test.describe("CallerBuddy basic flow", () => {
     await expect(folderRow).toHaveCount(0);
   });
 
+  test("saves a playlist to a file, restores it, and Undo brings back the old one", async ({
+    page,
+  }) => {
+    await goToEditor(page);
+    const editor = page.locator("playlist-editor");
+    const items = editor.locator("ol.playlist-list li.playlist-item");
+    const saveBtn = editor.getByRole("button", { name: "Save playlist" });
+    const restoreBtn = editor.getByRole("button", { name: "Restore playlist" });
+
+    await expect(saveBtn).toBeDisabled();
+    await buildPlaylist(page);
+    await expect(items).toHaveCount(3);
+
+    await saveBtn.click();
+    const saveDialog = editor.getByRole("dialog", { name: "Save playlist" });
+    const nameBox = saveDialog.getByRole("textbox", { name: "Playlist name" });
+    await expect(nameBox).toHaveValue(/^Dance\.\d\d-\d\d$/);
+    await expect(nameBox).toBeFocused();
+    await nameBox.fill("Club Night");
+    await saveDialog.getByRole("button", { name: "Save" }).click();
+    await expect(saveDialog).toHaveCount(0);
+
+    // The playlists folder is not a song folder.
+    await expect(editor.locator("tr.folder-row")).toHaveCount(0);
+
+    // Saving under the same name (any case) asks before replacing.
+    await saveBtn.click();
+    await nameBox.fill("club night");
+    await saveDialog.getByRole("button", { name: "Save" }).click();
+    const replaceDialog = editor.getByRole("dialog", { name: "Replace playlist?" });
+    await expect(replaceDialog).toContainText("Club Night");
+    await replaceDialog.getByRole("button", { name: "Back" }).click();
+    await page.keyboard.press("Escape");
+    await expect(saveDialog).toHaveCount(0);
+
+    await items.first().getByRole("button", { name: "×" }).click();
+    await items.first().getByRole("button", { name: "×" }).click();
+    await expect(items).toHaveCount(1);
+
+    await restoreBtn.click();
+    const restoreDialog = editor.getByRole("dialog", { name: "Restore playlist" });
+    await expect(restoreDialog.locator(".pl-name")).toHaveText(["Club Night"]);
+    await page.keyboard.press("Enter");
+    await expect(restoreDialog).toHaveCount(0);
+    await expect(items).toHaveCount(3);
+
+    await editor.getByRole("button", { name: "Undo" }).click();
+    await expect(items).toHaveCount(1);
+
+    await restoreBtn.click();
+    await restoreDialog.getByRole("button", { name: "Delete Club Night" }).click();
+    const deleteDialog = editor.getByRole("dialog", { name: "Delete playlist?" });
+    await deleteDialog.getByRole("button", { name: "Delete" }).click();
+    await expect(restoreDialog).toContainText("No saved playlists yet");
+    await expect(restoreDialog.getByRole("button", { name: "Restore" })).toBeDisabled();
+  });
+
+  test("playlist dialogs link to their help section", async ({ page }) => {
+    await goToEditor(page);
+    const editor = page.locator("playlist-editor");
+    await editor.getByRole("button", { name: "Restore playlist" }).click();
+    await editor
+      .getByRole("dialog", { name: "Restore playlist" })
+      .getByRole("button", { name: "Help for saving and restoring playlists" })
+      .click();
+    await expect(page.locator("help-view")).toBeVisible();
+    await expect(
+      page.locator("help-view").getByRole("heading", { name: "Saving and Restoring Playlists" }),
+    ).toBeInViewport();
+  });
+
   test("bulk imports a folder of songs", async ({ page }) => {
     await goToEditor(page);
 
